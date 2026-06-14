@@ -1,11 +1,18 @@
 import { Router, type Response } from 'express';
 import { successResponse, errorResponse } from '../utils/response.js';
 import { authMiddleware, type AuthRequest } from '../middleware/auth.js';
-import { mockCapacityForecasts } from '../../shared/mockData.js';
-import type { CapacityForecast } from '../../shared/types.js';
+import { mockCapacityForecasts, filterForecastsByLocation } from '../../shared/mockData.js';
+import type { CapacityForecast, ForecastResult } from '../../shared/types.js';
 import XLSX from 'xlsx';
 
 const router = Router();
+
+const getLocationFilters = (req: AuthRequest): { city?: string; district?: string } => {
+  const isBureauAdmin = req.user?.role === 'bureau_admin';
+  const city = (req.query.city as string) || (isBureauAdmin ? undefined : req.user?.city);
+  const district = (req.query.district as string) || (isBureauAdmin ? undefined : req.user?.district);
+  return { city, district };
+};
 
 router.get('/upload-template', authMiddleware, (_req: AuthRequest, res: Response): void => {
   const templateData = [
@@ -54,8 +61,20 @@ router.post('/upload', authMiddleware, async (req: AuthRequest, res: Response): 
   }
 });
 
-router.get('/:id', authMiddleware, (_req: AuthRequest, res: Response): void => {
-  const data: CapacityForecast[] = mockCapacityForecasts;
+router.get('/demo', authMiddleware, (req: AuthRequest, res: Response): void => {
+  const { city, district } = getLocationFilters(req);
+  const forecasts = filterForecastsByLocation([...mockCapacityForecasts], city, district);
+  const result: ForecastResult = {
+    holidayPlanId: `plan-demo-${Date.now()}`,
+    forecasts,
+    generatedAt: new Date().toISOString(),
+  };
+  successResponse(res, result);
+});
+
+router.get('/:id', authMiddleware, (req: AuthRequest, res: Response): void => {
+  const { city, district } = getLocationFilters(req);
+  const data: CapacityForecast[] = filterForecastsByLocation([...mockCapacityForecasts], city, district);
   successResponse(res, data);
 });
 

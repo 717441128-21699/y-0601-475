@@ -54,6 +54,16 @@ export interface Alert {
   deadline: string;
   status: AlertStatus;
   approvalFlow: ApprovalStep[];
+  city?: string;
+  district?: string;
+  autoUpgraded?: boolean;
+}
+
+export interface AutoCheckResult {
+  totalScanned: number;
+  newAlerts: number;
+  upgradedAlerts: number;
+  upgradedAlertIds: string[];
 }
 
 export interface ApprovalStep {
@@ -156,4 +166,27 @@ export interface LoginRequest {
 export interface LoginResponse {
   token: string;
   user: User;
+}
+
+export interface HolidayPlan {
+  id: string;
+  fileName: string;
+  holidayName: string;
+  startDate: string;
+  endDate: string;
+  routes: HolidayRoutePlan[];
+  uploadedAt: string;
+}
+
+export interface HolidayRoutePlan {
+  routeId: string;
+  routeName: string;
+  expectedPassengers: number;
+  peakHours: string[];
+}
+
+export interface ForecastResult {
+  holidayPlanId: string;
+  forecasts: CapacityForecast[];
+  generatedAt: string;
 }

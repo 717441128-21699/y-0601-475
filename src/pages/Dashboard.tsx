@@ -15,9 +15,13 @@ import {
 import api from '../utils/api';
 import type { CoreMetrics, RankingItem, HeatmapPoint } from '../../shared/types';
 import { formatNumber, formatPercent } from '../utils/format';
+import { useAppStore } from '../store/useAppStore';
+import { useAuthStore } from '../store/useAuthStore';
 
 const Dashboard = () => {
   const navigate = useNavigate();
+  const { selectedCity } = useAppStore();
+  const { user } = useAuthStore();
   const [metrics, setMetrics] = useState<CoreMetrics | null>(null);
   const [onTimeRanking, setOnTimeRanking] = useState<RankingItem[]>([]);
   const [loadFactorRanking, setLoadFactorRanking] = useState<RankingItem[]>([]);
@@ -27,12 +31,19 @@ const Dashboard = () => {
 
   useEffect(() => {
     const fetchData = async () => {
+      setLoading(true);
       try {
+        const params = new URLSearchParams();
+        if (selectedCity) params.append('city', selectedCity);
+        if (user?.district && user.role !== 'bureau_admin') {
+          params.append('district', user.district);
+        }
+
         const [metricsRes, onTimeRes, loadFactorRes, heatmapRes] = await Promise.all([
-          api.get('/dashboard/metrics'),
-          api.get('/dashboard/routes/ranking?type=on_time'),
-          api.get('/dashboard/routes/ranking?type=load_factor'),
-          api.get('/dashboard/heatmap'),
+          api.get(`/dashboard/metrics?${params.toString()}`),
+          api.get(`/dashboard/routes/ranking?type=on_time&${params.toString()}`),
+          api.get(`/dashboard/routes/ranking?type=load_factor&${params.toString()}`),
+          api.get(`/dashboard/heatmap?${params.toString()}`),
         ]);
 
         setMetrics(metricsRes.data.data);
@@ -47,7 +58,7 @@ const Dashboard = () => {
     };
 
     fetchData();
-  }, []);
+  }, [selectedCity, user]);
 
   const metricCards = metrics ? [
     {
@@ -96,6 +107,15 @@ const Dashboard = () => {
     },
   ] : [];
 
+  const cityCenters: Record<string, [number, number]> = {
+    '北京市': [116.4074, 39.9042],
+    '上海市': [121.4737, 31.2304],
+    '广州市': [113.2644, 23.1291],
+    '深圳市': [114.0579, 22.5431],
+    '杭州市': [120.1551, 30.2741],
+    '成都市': [104.0665, 30.5728],
+  };
+
   const heatmapOption = {
     tooltip: {
       trigger: 'item',
@@ -133,7 +153,7 @@ const Dashboard = () => {
     geo: {
       map: 'china',
       roam: true,
-      center: [116.4074, 39.9042],
+      center: cityCenters[selectedCity] || [116.4074, 39.9042],
       zoom: 10,
       label: {
         show: false,
@@ -275,7 +295,7 @@ const Dashboard = () => {
       <div className="grid grid-cols-3 gap-6">
         <div className="col-span-2 card p-5">
           <div className="flex items-center justify-between mb-4">
-            <h3 className="text-lg font-bold text-neutral-800">客流热力图</h3>
+            <h3 className="text-lg font-bold text-neutral-800">客流热力图 - {selectedCity}</h3>
             <div className="flex items-center gap-2 text-sm text-neutral-500">
               <MapPin className="w-4 h-4" />
               <span>实时客流分布</span>
@@ -288,7 +308,7 @@ const Dashboard = () => {
 
         <div className="card p-5">
           <div className="flex items-center justify-between mb-4">
-            <h3 className="text-lg font-bold text-neutral-800">线路排名</h3>
+            <h3 className="text-lg font-bold text-neutral-800">线路排名 - {selectedCity}</h3>
             <div className="flex bg-neutral-100 rounded-lg p-1">
               <button
                 onClick={() => setActiveTab('on_time')}
@@ -367,7 +387,7 @@ const Dashboard = () => {
 
       <div className="card p-5">
         <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-bold text-neutral-800">近7天趋势分析</h3>
+          <h3 className="text-lg font-bold text-neutral-800">近7天趋势分析 - {selectedCity}</h3>
           <div className="flex items-center gap-4 text-sm text-neutral-500">
             <div className="flex items-center gap-2">
               <span className="w-3 h-3 rounded-full bg-primary-500"></span>

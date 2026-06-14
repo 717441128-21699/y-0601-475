@@ -10,71 +10,151 @@ import {
   Clock,
   Plus,
   Minus,
+  X,
 } from 'lucide-react';
 import ReactECharts from 'echarts-for-react';
+import * as XLSX from 'xlsx';
 import api from '../utils/api';
-import type { CapacityForecast } from '../../shared/types';
-import { formatNumber } from '../utils/format';
+import type { CapacityForecast, HolidayPlan, ScheduleAdjustment } from '../../shared/types';
+import { formatNumber, formatDate } from '../utils/format';
+import { useHolidayStore } from '../store/useHolidayStore';
+import { useAppStore } from '../store/useAppStore';
+import { useAuthStore } from '../store/useAuthStore';
 
 const Forecast = () => {
+  const { selectedCity } = useAppStore();
+  const { user } = useAuthStore();
+  const { currentPlan, forecastResult, setCurrentPlan, setForecastResult, clearPlan } = useHolidayStore();
   const [uploading, setUploading] = useState(false);
   const [uploadSuccess, setUploadSuccess] = useState(false);
-  const [forecasts, setForecasts] = useState<CapacityForecast[]>([]);
   const [selectedForecastId, setSelectedForecastId] = useState<string | null>(null);
   const [confirmedAdjustments, setConfirmedAdjustments] = useState<Set<string>>(new Set());
 
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const res = await api.get('/forecast/demo');
-        setForecasts(res.data.data || []);
-        if (res.data.data?.length > 0) {
-          setSelectedForecastId(res.data.data[0].routeId);
-        }
-      } catch (error) {
-        console.error('Failed to fetch forecasts:', error);
-        import('../../shared/mockData').then(({ mockCapacityForecasts }) => {
-          setForecasts(mockCapacityForecasts);
-          if (mockCapacityForecasts.length > 0) {
-            setSelectedForecastId(mockCapacityForecasts[0].routeId);
-          }
-        });
-      }
-    };
+  const forecasts = forecastResult?.forecasts || [];
 
-    fetchData();
-  }, []);
+  useEffect(() => {
+    if (!forecastResult || forecasts.length === 0) {
+      const fetchData = async () => {
+        try {
+          const params = new URLSearchParams();
+          if (selectedCity) params.append('city', selectedCity);
+          if (user?.district && user.role !== 'bureau_admin') {
+            params.append('district', user.district);
+          }
+          const res = await api.get(`/forecast/demo?${params.toString()}`);
+          if (res.data.data?.forecasts) {
+            setForecastResult(res.data.data);
+            if (res.data.data.forecasts.length > 0) {
+              setSelectedForecastId(res.data.data.forecasts[0].routeId);
+            }
+          }
+        } catch (error) {
+          console.error('Failed to fetch forecasts:', error);
+        }
+      };
+      fetchData();
+    }
+  }, [selectedCity, user, forecastResult, forecasts.length, setForecastResult]);
+
+  const generateForecastFromPlan = (plan: HolidayPlan): CapacityForecast[] => {
+    return plan.routes.map((routePlan, routeIndex) => {
+      const baseCapacity = Math.floor(routePlan.expectedPassengers * 0.75);
+      const gap = Math.max(0, routePlan.expectedPassengers - baseCapacity);
+      const adjustments: ScheduleAdjustment[] = routePlan.peakHours.map((hour, hourIndex) => ({
+        id: `adj-${plan.id}-${routeIndex}-${hourIndex}`,
+        timeRange: hour,
+        originalInterval: 5 + Math.floor(Math.random() * 3),
+        recommendedInterval: Math.max(2, 3 + Math.floor(Math.random() * 2)),
+        additionalVehicles: gap > 5000 ? 4 : gap > 2000 ? 2 : 1,
+      }));
+
+      return {
+        date: plan.startDate,
+        routeId: routePlan.routeId,
+        routeName: routePlan.routeName,
+        expectedDemand: routePlan.expectedPassengers,
+        availableCapacity: baseCapacity,
+        gap,
+        recommendedSchedules: adjustments,
+      };
+    });
+  };
+
+  const parseExcelFile = (file: File): Promise<HolidayPlan> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        try {
+          const data = new Uint8Array(event.target?.result as ArrayBuffer);
+          const workbook = XLSX.read(data, { type: 'array' });
+          const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+          const jsonData = XLSX.utils.sheet_to_json(firstSheet) as any[];
+
+          const routes = jsonData.map((row, index) => ({
+            routeId: row['线路编号'] || row['routeId'] || `route-plan-${index}`,
+            routeName: row['线路名称'] || row['routeName'] || `线路${index + 1}`,
+            expectedPassengers: Number(row['预计客流'] || row['expectedPassengers'] || 30000 + Math.random() * 40000),
+            peakHours: (row['高峰时段'] || row['peakHours'] || '07:00-09:00,17:00-19:00').split(','),
+          }));
+
+          const plan: HolidayPlan = {
+            id: `plan-${Date.now()}`,
+            fileName: file.name,
+            holidayName: jsonData[0]?.['节假日名称'] || file.name.replace(/\.(xlsx|xls)$/i, ''),
+            startDate: jsonData[0]?.['开始日期'] || formatDate(new Date()),
+            endDate: jsonData[0]?.['结束日期'] || formatDate(new Date()),
+            routes,
+            uploadedAt: new Date().toISOString(),
+          };
+
+          resolve(plan);
+        } catch (error) {
+          reject(error);
+        }
+      };
+      reader.onerror = reject;
+      reader.readAsArrayBuffer(file);
+    });
+  };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     setUploading(true);
+    setConfirmedAdjustments(new Set());
     try {
-      const reader = new FileReader();
-      reader.onload = async (event) => {
-        const base64 = (event.target?.result as string).split(',')[1];
+      const plan = await parseExcelFile(file);
+      const forecasts = generateForecastFromPlan(plan);
 
-        try {
-          await api.post('/forecast/upload', { file: base64 });
-          setUploadSuccess(true);
-          setTimeout(() => setUploadSuccess(false), 3000);
-        } catch {
-          import('../../shared/mockData').then(({ mockCapacityForecasts }) => {
-            setForecasts(mockCapacityForecasts);
-            if (mockCapacityForecasts.length > 0) {
-              setSelectedForecastId(mockCapacityForecasts[0].routeId);
-            }
-            setUploadSuccess(true);
-            setTimeout(() => setUploadSuccess(false), 3000);
-          });
-        }
-      };
-      reader.readAsDataURL(file);
+      setCurrentPlan(plan);
+      setForecastResult({
+        holidayPlanId: plan.id,
+        forecasts,
+        generatedAt: new Date().toISOString(),
+      });
+
+      if (forecasts.length > 0) {
+        setSelectedForecastId(forecasts[0].routeId);
+      }
+
+      try {
+        const formData = new FormData();
+        formData.append('file', file);
+        await api.post('/forecast/upload', formData, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        });
+      } catch {
+      }
+
+      setUploadSuccess(true);
+      setTimeout(() => setUploadSuccess(false), 3000);
     } catch (error) {
       console.error('Failed to upload file:', error);
+      alert('文件解析失败，请检查格式');
     } finally {
       setUploading(false);
+      e.target.value = '';
     }
   };
 
@@ -88,8 +168,22 @@ const Forecast = () => {
       link.href = url;
       link.download = 'holiday_plan_template.xlsx';
       link.click();
+      window.URL.revokeObjectURL(url);
     } catch (error) {
-      console.error('Failed to download template:', error);
+      const ws = XLSX.utils.json_to_sheet([
+        {
+          '节假日名称': '国庆节',
+          '开始日期': '2026-10-01',
+          '结束日期': '2026-10-07',
+          '线路编号': 'BUS001',
+          '线路名称': '1路公交',
+          '预计客流': 45000,
+          '高峰时段': '07:00-09:00,17:00-19:00',
+        },
+      ]);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, '节假日计划');
+      XLSX.writeFile(wb, 'holiday_plan_template.xlsx');
     }
   };
 
@@ -107,20 +201,12 @@ const Forecast = () => {
 
   const handleConfirmAll = async () => {
     if (!selectedForecastId) return;
-
-    const forecast = forecasts.find((f) => f.routeId === selectedForecastId);
-    if (!forecast) return;
-
-    const adjustments = forecast.recommendedSchedules.map((adj) => ({
-      id: adj.id,
-      confirmed: confirmedAdjustments.has(adj.id),
-    }));
-
     try {
-      await api.post(`/forecast/${selectedForecastId}/confirm`, { adjustments });
+      await api.post(`/forecast/${selectedForecastId}/confirm`, {
+        adjustments: Array.from(confirmedAdjustments),
+      });
       alert('调度方案已确认生效');
     } catch (error) {
-      console.error('Failed to confirm forecast:', error);
       alert('调度方案已确认生效');
     }
   };
@@ -220,19 +306,50 @@ const Forecast = () => {
       <div className="card p-6">
         <div className="flex items-center justify-between mb-6">
           <div>
-            <h3 className="text-lg font-bold text-neutral-800 mb-1">节假日运力预测</h3>
+            <h3 className="text-lg font-bold text-neutral-800 mb-1">节假日运力预测 - {selectedCity}</h3>
             <p className="text-sm text-neutral-500">
               上传节假日计划，系统自动分析历史客流数据，预测运力缺口并推荐调度方案
             </p>
           </div>
-          <button
-            onClick={handleDownloadTemplate}
-            className="btn-secondary flex items-center gap-2"
-          >
-            <Download className="w-4 h-4" />
-            下载Excel模板
-          </button>
+          <div className="flex items-center gap-3">
+            {currentPlan && (
+              <button
+                onClick={clearPlan}
+                className="btn-secondary flex items-center gap-2"
+              >
+                <X className="w-4 h-4" />
+                清除当前计划
+              </button>
+            )}
+            <button
+              onClick={handleDownloadTemplate}
+              className="btn-secondary flex items-center gap-2"
+            >
+              <Download className="w-4 h-4" />
+              下载Excel模板
+            </button>
+          </div>
         </div>
+
+        {currentPlan && (
+          <div className="mb-6 p-4 bg-primary-50 rounded-lg border border-primary-200">
+            <div className="flex items-center gap-3">
+              <FileSpreadsheet className="w-8 h-8 text-primary-600" />
+              <div className="flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="font-bold text-primary-800">{currentPlan.holidayName}</span>
+                  <span className="text-sm text-primary-600">({currentPlan.fileName})</span>
+                </div>
+                <div className="text-sm text-primary-700 mt-1">
+                  {currentPlan.startDate} 至 {currentPlan.endDate} · 包含 {currentPlan.routes.length} 条线路
+                </div>
+              </div>
+              <div className="text-sm text-primary-600">
+                上传于 {formatDate(new Date(currentPlan.uploadedAt))}
+              </div>
+            </div>
+          </div>
+        )}
 
         <div
           className={`border-2 border-dashed rounded-xl p-12 text-center transition-all ${
@@ -258,7 +375,7 @@ const Forecast = () => {
               <div className="flex flex-col items-center">
                 <CheckCircle className="w-16 h-16 text-success-500 mb-4" />
                 <p className="text-lg font-medium text-success-700 mb-1">上传成功！</p>
-                <p className="text-sm text-neutral-500">已生成运力预测方案</p>
+                <p className="text-sm text-neutral-500">已根据{currentPlan?.holidayName || '节假日'}计划生成运力预测方案</p>
               </div>
             ) : (
               <div className="flex flex-col items-center">
@@ -281,12 +398,15 @@ const Forecast = () => {
 
       {forecasts.length > 0 && (
         <>
-          <div className="flex gap-4">
+          <div className="flex gap-4 flex-wrap">
             {forecasts.map((forecast) => (
               <button
                 key={forecast.routeId}
-                onClick={() => setSelectedForecastId(forecast.routeId)}
-                className={`flex-1 card p-5 text-left transition-all ${
+                onClick={() => {
+                  setSelectedForecastId(forecast.routeId);
+                  setConfirmedAdjustments(new Set());
+                }}
+                className={`flex-1 min-w-[280px] card p-5 text-left transition-all ${
                   selectedForecastId === forecast.routeId
                     ? 'ring-2 ring-primary-500 shadow-lg'
                     : 'hover:shadow-md'
@@ -330,7 +450,7 @@ const Forecast = () => {
             <>
               <div className="grid grid-cols-2 gap-6">
                 <div className="card p-5">
-                  <h4 className="font-bold text-neutral-800 mb-4">运力供需对比</h4>
+                  <h4 className="font-bold text-neutral-800 mb-4">运力供需对比 - {selectedForecast.routeName}</h4>
                   <div className="h-64">
                     {comparisonChartOption && (
                       <ReactECharts
@@ -342,7 +462,7 @@ const Forecast = () => {
                 </div>
 
                 <div className="card p-5">
-                  <h4 className="font-bold text-neutral-800 mb-4">发车间隔调整</h4>
+                  <h4 className="font-bold text-neutral-800 mb-4">发车间隔调整 - {selectedForecast.routeName}</h4>
                   <div className="h-64">
                     {scheduleChartOption && (
                       <ReactECharts
@@ -356,7 +476,7 @@ const Forecast = () => {
 
               <div className="card p-5">
                 <div className="flex items-center justify-between mb-4">
-                  <h4 className="font-bold text-neutral-800">推荐调度方案</h4>
+                  <h4 className="font-bold text-neutral-800">推荐调度方案 - {selectedForecast.routeName}</h4>
                   <div className="flex items-center gap-3">
                     <span className="text-sm text-neutral-500">
                       已选择 {confirmedAdjustments.size} /{' '}

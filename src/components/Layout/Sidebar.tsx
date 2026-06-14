@@ -18,7 +18,7 @@ const navItems = [
   { path: '/alerts', label: '预警中心', icon: AlertTriangle },
   { path: '/forecast', label: '运力预测', icon: CalendarRange },
   { path: '/reports', label: '运营报告', icon: FileBarChart },
-  { path: '/admin/users', label: '用户管理', icon: Users, adminOnly: true },
+  { path: '/users', label: '用户管理', icon: Users, adminOnly: true },
 ];
 
 const Sidebar = () => {

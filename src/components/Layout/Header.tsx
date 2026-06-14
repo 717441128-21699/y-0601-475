@@ -1,6 +1,8 @@
 import { Bell, Search, Clock, MapPin } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { formatDateTime } from '../../utils/format';
+import { useAppStore } from '../../store/useAppStore';
+import { useAuthStore } from '../../store/useAuthStore';
 
 interface HeaderProps {
   title: string;
@@ -9,7 +11,8 @@ interface HeaderProps {
 
 const Header = ({ title, subtitle }: HeaderProps) => {
   const [currentTime, setCurrentTime] = useState(new Date());
-  const [city, setCity] = useState('北京市');
+  const { selectedCity, setSelectedCity } = useAppStore();
+  const { user } = useAuthStore();
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -18,7 +21,19 @@ const Header = ({ title, subtitle }: HeaderProps) => {
     return () => clearInterval(timer);
   }, []);
 
-  const cities = ['北京市', '上海市', '广州市', '深圳市', '杭州市', '成都市'];
+  const allCities = ['北京市', '上海市', '广州市', '深圳市', '杭州市', '成都市'];
+
+  const availableCities = user?.role === 'bureau_admin'
+    ? allCities
+    : user?.city
+      ? [user.city]
+      : allCities;
+
+  useEffect(() => {
+    if (user?.city && !allCities.includes(selectedCity)) {
+      setSelectedCity(user.city);
+    }
+  }, [user, selectedCity, setSelectedCity]);
 
   return (
     <header className="bg-white border-b border-neutral-200 px-6 py-4 sticky top-0 z-40">
@@ -34,11 +49,11 @@ const Header = ({ title, subtitle }: HeaderProps) => {
             <div className="flex items-center gap-1">
               <MapPin className="w-4 h-4" />
               <select
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
+                value={selectedCity}
+                onChange={(e) => setSelectedCity(e.target.value)}
                 className="border-none bg-transparent focus:outline-none cursor-pointer text-neutral-600"
               >
-                {cities.map((c) => (
+                {availableCities.map((c) => (
                   <option key={c} value={c}>
                     {c}
                   </option>

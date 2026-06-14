@@ -1,20 +1,20 @@
-import { Outlet } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import Header from './Header';
 
 interface LayoutProps {
   title: string;
   subtitle?: string;
+  children: React.ReactNode;
 }
 
-const Layout = ({ title, subtitle }: LayoutProps) => {
+const Layout = ({ title, subtitle, children }: LayoutProps) => {
   return (
     <div className="min-h-screen bg-neutral-100">
       <Sidebar />
       <div className="ml-64">
         <Header title={title} subtitle={subtitle} />
         <main className="p-6 animate-fade-in">
-          <Outlet />
+          {children}
         </main>
       </div>
     </div>

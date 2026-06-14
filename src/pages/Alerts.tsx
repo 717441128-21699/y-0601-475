@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -13,9 +13,14 @@ import {
   Calendar,
   Send,
   Check,
+  Zap,
+  RefreshCw,
+  Info,
 } from 'lucide-react';
 import api from '../utils/api';
-import type { Alert, ApprovalStatus } from '../../shared/types';
+import type { Alert, ApprovalStatus, AutoCheckResult } from '../../shared/types';
+import { useAppStore } from '../store/useAppStore';
+import { useAuthStore } from '../store/useAuthStore';
 import {
   formatPercent,
   formatDateTime,
@@ -28,6 +33,8 @@ import {
 
 const Alerts = () => {
   const navigate = useNavigate();
+  const { selectedCity, selectedDistrict } = useAppStore();
+  const { user } = useAuthStore();
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedAlert, setSelectedAlert] = useState<Alert | null>(null);
@@ -38,26 +45,58 @@ const Alerts = () => {
   });
   const [approvalComment, setApprovalComment] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [autoChecking, setAutoChecking] = useState(false);
+  const [autoCheckResult, setAutoCheckResult] = useState<AutoCheckResult | null>(null);
+
+  const effectiveCity = useMemo(() => {
+    if (user?.role === 'bureau_admin') {
+      return selectedCity;
+    }
+    return user?.city || selectedCity;
+  }, [user, selectedCity]);
+
+  const effectiveDistrict = useMemo(() => {
+    if (user?.role === 'bureau_admin') {
+      return selectedDistrict;
+    }
+    if (user?.role === 'company_admin') {
+      return user?.district || '';
+    }
+    return user?.district || selectedDistrict;
+  }, [user, selectedDistrict]);
+
+  const fetchData = async () => {
+    try {
+      setLoading(true);
+      const params = new URLSearchParams();
+      if (filters.type) params.append('type', filters.type);
+      if (filters.level) params.append('level', filters.level);
+      if (filters.status) params.append('status', filters.status);
+      if (effectiveCity) params.append('city', effectiveCity);
+      if (effectiveDistrict) params.append('district', effectiveDistrict);
+
+      const res = await api.get(`/alerts?${params.toString()}`);
+      let data = res.data.data as Alert[];
+
+      if (user && user.role !== 'bureau_admin') {
+        data = data.filter((a) => {
+          if (user.city && a.city && a.city !== user.city) return false;
+          if (user.district && a.district && a.district !== user.district) return false;
+          return true;
+        });
+      }
+
+      setAlerts(data);
+    } catch (error) {
+      console.error('Failed to fetch alerts:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const params = new URLSearchParams();
-        if (filters.type) params.append('type', filters.type);
-        if (filters.level) params.append('level', filters.level);
-        if (filters.status) params.append('status', filters.status);
-
-        const res = await api.get(`/alerts?${params.toString()}`);
-        setAlerts(res.data.data);
-      } catch (error) {
-        console.error('Failed to fetch alerts:', error);
-      } finally {
-        setLoading(false);
-      }
-    };
-
     fetchData();
-  }, [filters]);
+  }, [filters, effectiveCity, effectiveDistrict, user]);
 
   const handleAcknowledge = async (alertId: string) => {
     try {
@@ -84,10 +123,9 @@ const Alerts = () => {
         comment: approvalComment,
       });
 
-      const res = await api.get('/alerts');
-      setAlerts(res.data.data);
+      await fetchData();
 
-      const updated = res.data.data.find((a: Alert) => a.id === alertId);
+      const updated = alerts.find((a: Alert) => a.id === alertId);
       setSelectedAlert(updated || null);
       setApprovalComment('');
     } catch (error) {
@@ -106,6 +144,21 @@ const Alerts = () => {
       setSelectedAlert(null);
     } catch (error) {
       console.error('Failed to resolve alert:', error);
+    }
+  };
+
+  const handleAutoCheck = async () => {
+    setAutoChecking(true);
+    setAutoCheckResult(null);
+    try {
+      const res = await api.post('/alerts/auto-check');
+      const result = res.data.data as AutoCheckResult;
+      setAutoCheckResult(result);
+      await fetchData();
+    } catch (error) {
+      console.error('Failed to auto-check alerts:', error);
+    } finally {
+      setAutoChecking(false);
     }
   };
 
@@ -220,7 +273,52 @@ const Alerts = () => {
               重置筛选
             </button>
           </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleAutoCheck}
+              disabled={autoChecking}
+              className="btn-primary flex items-center gap-2"
+            >
+              {autoChecking ? (
+                <RefreshCw className="w-4 h-4 animate-spin" />
+              ) : (
+                <Zap className="w-4 h-4" />
+              )}
+              自动检测预警
+            </button>
+          </div>
         </div>
+        {user && user.role !== 'bureau_admin' && (
+          <div className="mt-3 flex items-center gap-2 text-sm text-neutral-500">
+            <Info className="w-4 h-4" />
+            <span>
+              当前权限范围：{user.city}
+              {user.district ? ` · ${user.district}` : ''}
+            </span>
+          </div>
+        )}
+        {autoCheckResult && (
+          <div className="mt-3 p-3 bg-primary-50 border border-primary-200 rounded-lg">
+            <div className="flex items-center gap-2 text-sm text-primary-700">
+              <CheckCircle className="w-4 h-4" />
+              <span className="font-medium">自动检测完成</span>
+            </div>
+            <div className="mt-2 grid grid-cols-3 gap-4 text-sm">
+              <div>
+                <span className="text-neutral-500">扫描线路数：</span>
+                <span className="font-medium text-neutral-800">{autoCheckResult.totalScanned}</span>
+              </div>
+              <div>
+                <span className="text-neutral-500">新增预警：</span>
+                <span className="font-medium text-warning-600">{autoCheckResult.newAlerts}</span>
+              </div>
+              <div>
+                <span className="text-neutral-500">升级为二级：</span>
+                <span className="font-medium text-danger-600">{autoCheckResult.upgradedAlerts}</span>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-5 gap-4">
@@ -254,6 +352,7 @@ const Alerts = () => {
             const TypeIcon = getAlertTypeIcon(alert.type);
             const levelColor = getLevelColor(alert.level);
             const isSelected = selectedAlert?.id === alert.id;
+            const isLevel2 = alert.level === 2;
 
             return (
               <div
@@ -261,25 +360,27 @@ const Alerts = () => {
                 onClick={() => setSelectedAlert(alert)}
                 className={`card p-4 cursor-pointer transition-all duration-200 animate-fade-in ${
                   isSelected ? 'ring-2 ring-primary-500 shadow-lg' : 'hover:shadow-md'
-                }`}
+                } ${isLevel2 ? 'border-l-4 border-l-danger-500' : 'border-l-4 border-l-warning-400'}`}
                 style={{ animationDelay: `${index * 0.05}s` }}
               >
                 <div className="flex items-start gap-4">
                   <div
                     className={`p-3 rounded-xl ${
-                      levelColor === 'danger' ? 'bg-danger-50' : 'bg-warning-50'
+                      isLevel2 ? 'bg-danger-50' : 'bg-warning-50'
                     }`}
                   >
                     <TypeIcon
                       className={`w-6 h-6 ${
-                        levelColor === 'danger' ? 'text-danger-500' : 'text-warning-500'
+                        isLevel2 ? 'text-danger-500' : 'text-warning-500'
                       }`}
                     />
                   </div>
 
                   <div className="flex-1">
-                    <div className="flex items-center gap-3 mb-2">
-                      <h4 className="font-bold text-neutral-800">{alert.routeName}</h4>
+                    <div className="flex items-center gap-3 mb-2 flex-wrap">
+                      <h4 className={`font-bold ${isLevel2 ? 'text-danger-800' : 'text-neutral-800'}`}>
+                        {alert.routeName}
+                      </h4>
                       <span
                         className={`status-badge ${
                           alert.status === 'pending'
@@ -295,11 +396,17 @@ const Alerts = () => {
                       </span>
                       <span
                         className={`status-badge ${
-                          alert.level === 2 ? 'status-critical' : 'status-alert'
+                          isLevel2 ? 'status-critical' : 'status-alert'
                         }`}
                       >
                         {getAlertLevelLabel(alert.level)}
                       </span>
+                      {alert.autoUpgraded && (
+                        <span className="status-badge bg-gradient-to-r from-danger-500 to-warning-500 text-white flex items-center gap-1">
+                          <Zap className="w-3 h-3" />
+                          自动升级
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-4 text-sm text-neutral-500 mb-3">
@@ -308,6 +415,12 @@ const Alerts = () => {
                         <Clock className="w-3 h-3" />
                         {getRemainingTime(alert.deadline)}
                       </span>
+                      {(alert.city || alert.district) && (
+                        <span>
+                          {alert.city}
+                          {alert.district ? ` · ${alert.district}` : ''}
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-6">
@@ -317,10 +430,14 @@ const Alerts = () => {
                           className={`text-lg font-bold ${
                             alert.type === 'on_time'
                               ? alert.metric < 75
-                                ? 'text-warning-600'
+                                ? isLevel2
+                                  ? 'text-danger-600'
+                                  : 'text-warning-600'
                                 : 'text-success-600'
                               : alert.metric > 100
-                              ? 'text-danger-600'
+                              ? isLevel2
+                                ? 'text-danger-600'
+                                : 'text-warning-600'
                               : 'text-success-600'
                           }`}
                         >
@@ -361,8 +478,12 @@ const Alerts = () => {
           {selectedAlert ? (
             <div className="card p-6 space-y-6">
               <div>
-                <div className="flex items-center gap-3 mb-2">
-                  <h4 className="text-xl font-bold text-neutral-800">
+                <div className="flex items-center gap-3 mb-2 flex-wrap">
+                  <h4
+                    className={`text-xl font-bold ${
+                      selectedAlert.level === 2 ? 'text-danger-800' : 'text-neutral-800'
+                    }`}
+                  >
                     {selectedAlert.routeName}
                   </h4>
                   <span
@@ -372,6 +493,12 @@ const Alerts = () => {
                   >
                     {getAlertLevelLabel(selectedAlert.level)}
                   </span>
+                  {selectedAlert.autoUpgraded && (
+                    <span className="status-badge bg-gradient-to-r from-danger-500 to-warning-500 text-white flex items-center gap-1">
+                      <Zap className="w-3 h-3" />
+                      自动升级
+                    </span>
+                  )}
                 </div>
                 <p className="text-sm text-neutral-500">
                   {getAlertTypeLabel(selectedAlert.type)} · 触发于{' '}
@@ -379,10 +506,18 @@ const Alerts = () => {
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 gap-4 p-4 bg-neutral-50 rounded-lg">
+              <div
+                className={`grid grid-cols-2 gap-4 p-4 rounded-lg ${
+                  selectedAlert.level === 2 ? 'bg-danger-50' : 'bg-warning-50'
+                }`}
+              >
                 <div>
                   <p className="text-xs text-neutral-500 mb-1">当前指标</p>
-                  <p className="text-2xl font-bold text-danger-600">
+                  <p
+                    className={`text-2xl font-bold ${
+                      selectedAlert.level === 2 ? 'text-danger-600' : 'text-warning-600'
+                    }`}
+                  >
                     {formatPercent(selectedAlert.metric)}
                   </p>
                 </div>

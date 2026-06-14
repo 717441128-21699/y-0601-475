@@ -1,4 +1,4 @@
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { useAuthStore } from './store/useAuthStore';
 import Layout from './components/Layout';
@@ -10,7 +10,6 @@ import Alerts from './pages/Alerts';
 import Forecast from './pages/Forecast';
 import Reports from './pages/Reports';
 import UsersPage from './pages/Users';
-import type { User } from '../shared/types';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -18,15 +17,16 @@ interface ProtectedRouteProps {
 }
 
 const ProtectedRoute = ({ children, requiredRoles = [] }: ProtectedRouteProps) => {
-  const { isAuthenticated, token, user, isLoading } = useAuthStore();
+  const { isAuthenticated, token, user } = useAuthStore();
+  const location = useLocation();
   const [checking, setChecking] = useState(true);
 
   useEffect(() => {
-    const timer = setTimeout(() => setChecking(false), 500);
+    const timer = setTimeout(() => setChecking(false), 300);
     return () => clearTimeout(timer);
   }, []);
 
-  if (checking || isLoading) {
+  if (checking) {
     return (
       <div className="flex items-center justify-center h-screen">
         <div className="animate-spin rounded-full h-12 w-12 border-4 border-primary-500 border-t-transparent"></div>
@@ -34,71 +34,112 @@ const ProtectedRoute = ({ children, requiredRoles = [] }: ProtectedRouteProps) =
     );
   }
 
+  if (!isAuthenticated || !token) {
+    return <Navigate to="/login" state={{ from: location }} replace />;
+  }
+
+  if (requiredRoles.length > 0 && user && !requiredRoles.includes(user.role)) {
+    return <Navigate to="/dashboard" replace />;
+  }
+
   return <>{children}</>;
 };
 
 const App = () => {
+  const { isAuthenticated } = useAuthStore();
+
   return (
     <Router>
       <Routes>
-        <Route path="/login" element={<Login />} />
+        <Route
+          path="/login"
+          element={
+            isAuthenticated ? (
+              <Navigate to="/dashboard" replace />
+            ) : (
+              <Login />
+            )
+          }
+        />
 
         <Route
-          path="/"
+          path="/dashboard"
           element={
-            <Layout title="运营看板" subtitle="实时监控公交运营状态" />
+            <ProtectedRoute>
+              <Layout title="运营看板" subtitle="实时监控公交运营状态">
+                <Dashboard />
+              </Layout>
+            </ProtectedRoute>
           }
-        >
-          <Route index element={<Navigate to="/dashboard" replace />} />
-          <Route path="dashboard" element={<Dashboard />} />
-        </Route>
+        />
 
         <Route
           path="/routes"
           element={
-            <Layout title="线路管理" subtitle="查看和管理所有公交线路" />
+            <ProtectedRoute>
+              <Layout title="线路管理" subtitle="查看和管理所有公交线路">
+                <RoutesPage />
+              </Layout>
+            </ProtectedRoute>
           }
-        >
-          <Route index element={<RoutesPage />} />
-          <Route path=":id" element={<RouteDetail />} />
-        </Route>
+        />
+
+        <Route
+          path="/routes/:id"
+          element={
+            <ProtectedRoute>
+              <Layout title="线路详情" subtitle="查看线路站点客流和运营数据">
+                <RouteDetail />
+              </Layout>
+            </ProtectedRoute>
+          }
+        />
 
         <Route
           path="/alerts"
           element={
-            <Layout title="预警中心" subtitle="处理和跟踪运营预警信息" />
+            <ProtectedRoute>
+              <Layout title="预警中心" subtitle="处理和跟踪运营预警信息">
+                <Alerts />
+              </Layout>
+            </ProtectedRoute>
           }
-        >
-          <Route index element={<Alerts />} />
-        </Route>
+        />
 
         <Route
           path="/forecast"
           element={
-            <Layout title="运力预测" subtitle="节假日运力预测与调度方案推荐" />
+            <ProtectedRoute requiredRoles={['dispatcher', 'company_admin', 'bureau_admin']}>
+              <Layout title="运力预测" subtitle="节假日运力预测与调度方案推荐">
+                <Forecast />
+              </Layout>
+            </ProtectedRoute>
           }
-        >
-          <Route index element={<Forecast />} />
-        </Route>
+        />
 
         <Route
           path="/reports"
           element={
-            <Layout title="运营报告" subtitle="每周自动生成的运营分析报告" />
+            <ProtectedRoute requiredRoles={['company_admin', 'bureau_admin']}>
+              <Layout title="运营报告" subtitle="每周自动生成的运营分析报告">
+                <Reports />
+              </Layout>
+            </ProtectedRoute>
           }
-        >
-          <Route index element={<Reports />} />
-        </Route>
+        />
 
         <Route
           path="/users"
           element={
-            <Layout title="用户管理" subtitle="管理系统用户和权限配置" />
+            <ProtectedRoute requiredRoles={['bureau_admin']}>
+              <Layout title="用户管理" subtitle="管理系统用户和权限配置">
+                <UsersPage />
+              </Layout>
+            </ProtectedRoute>
           }
-        >
-          <Route index element={<UsersPage />} />
-        </Route>
+        />
 
+        <Route path="/" element={<Navigate to="/dashboard" replace />} />
         <Route path="*" element={<Navigate to="/dashboard" replace />} />
       </Routes>
     </Router>
