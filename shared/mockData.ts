@@ -645,12 +645,7 @@ export const generateVehicleGPS = (routeId: string): VehicleGPS[] => {
   const route = mockRoutes.find(r => r.id === routeId);
   if (!route) return [];
 
-  let stations: Station[];
-  if (route.city === '北京市') stations = beijingStations;
-  else if (route.city === '上海市') stations = shanghaiStations;
-  else if (route.city === '广州市') stations = guangzhouStations;
-  else stations = shenzhenStations;
-
+  const stations = getStationsForRoute(route);
   const stationNamesLocal = stations.map(s => s.name);
   const vehicles: VehicleGPS[] = [];
   for (let i = 0; i < route.vehicleCount; i++) {

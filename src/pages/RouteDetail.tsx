@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import ReactECharts from 'echarts-for-react';
 import {
@@ -11,9 +11,11 @@ import {
   TrendingUp,
   TrendingDown,
   Users,
+  Navigation,
+  Info,
 } from 'lucide-react';
 import api from '../utils/api';
-import type { Route, Station, PassengerFlow, ODEntry } from '../../shared/types';
+import type { Route, Station, PassengerFlow, ODEntry, VehicleGPS } from '../../shared/types';
 import { formatPercent, formatNumber, formatDateTime } from '../utils/format';
 
 const RouteDetail = () => {
@@ -23,8 +25,10 @@ const RouteDetail = () => {
   const [stations, setStations] = useState<Station[]>([]);
   const [passengerFlow, setPassengerFlow] = useState<PassengerFlow[]>([]);
   const [odMatrix, setOdMatrix] = useState<ODEntry[]>([]);
-  const [activeTab, setActiveTab] = useState<'passenger' | 'onTime' | 'od'>('passenger');
+  const [vehicles, setVehicles] = useState<VehicleGPS[]>([]);
+  const [activeTab, setActiveTab] = useState<'passenger' | 'onTime' | 'od' | 'vehicles'>('passenger');
   const [selectedStation, setSelectedStation] = useState<string>('');
+  const [highlightedStation, setHighlightedStation] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [forbidden, setForbidden] = useState(false);
   const [passengerLoading, setPassengerLoading] = useState(false);
@@ -35,17 +39,26 @@ const RouteDetail = () => {
 
       setLoading(true);
       setForbidden(false);
+      setRoute(null);
+      setStations([]);
+      setPassengerFlow([]);
+      setOdMatrix([]);
+      setVehicles([]);
+      setSelectedStation('');
+      setHighlightedStation('');
 
       try {
-        const [routeRes, stationsRes, odRes] = await Promise.all([
+        const [routeRes, stationsRes, odRes, vehiclesRes] = await Promise.all([
           api.get(`/routes/${id}`),
           api.get(`/routes/${id}/stations`),
           api.get(`/routes/${id}/od-matrix`),
+          api.get(`/routes/${id}/vehicles`),
         ]);
 
         setRoute(routeRes.data.data);
         setStations(stationsRes.data.data);
         setOdMatrix(odRes.data.data);
+        setVehicles(vehiclesRes.data.data);
 
         if (stationsRes.data.data.length > 0) {
           setSelectedStation(stationsRes.data.data[0].id);
@@ -98,6 +111,37 @@ const RouteDetail = () => {
         return { label: status, className: 'status-badge' };
     }
   };
+
+  const getVehicleStatusConfig = (speed: number) => {
+    if (speed <= 10) {
+      return { label: '减速中', className: 'bg-warning-50 text-warning-600', dotColor: 'bg-warning-500' };
+    } else if (speed <= 20) {
+      return { label: '即将到站', className: 'bg-info-50 text-info-600', dotColor: 'bg-info-500' };
+    }
+    return { label: '正常行驶', className: 'bg-success-50 text-success-600', dotColor: 'bg-success-500' };
+  };
+
+  const stationNames = useMemo(() => stations.map(s => s.name), [stations]);
+
+  const vehiclesWithPosition = useMemo(() => {
+    return vehicles.map(v => {
+      const stationIndex = stations.findIndex(s => s.name === v.nextStation);
+      let position = 0;
+      if (stationIndex > 0) {
+        const seed = v.vehicleId.split('').reduce((acc, c) => acc + c.charCodeAt(0), 0);
+        const progress = 0.3 + ((seed % 100) / 100) * 0.6;
+        position = Math.max(0, Math.min(stationIndex - 1 + progress, stations.length - 1));
+      }
+      const seed = v.vehicleId.split('').reduce((acc, c) => acc + c.charCodeAt(0), 0);
+      const distanceToNext = 50 + (seed % 450);
+      return {
+        ...v,
+        position,
+        distanceToNext,
+        status: getVehicleStatusConfig(v.speed),
+      };
+    });
+  }, [vehicles, stations]);
 
   const passengerChartOption = {
     tooltip: {
@@ -191,58 +235,139 @@ const RouteDetail = () => {
     ],
   };
 
-  const odChartOption = {
-    tooltip: {
-      formatter: (params: any) => {
-        return `${params.data[0]} → ${params.data[1]}<br/>客流: ${formatNumber(params.data[2])}人次`;
-      },
-    },
-    visualMap: {
-      min: 100,
-      max: 1000,
-      calculable: true,
-      orient: 'horizontal',
-      left: 'center',
-      bottom: '5%',
-      inRange: {
-        color: ['#E8F3FF', '#165DFF'],
-      },
-    },
-    series: [
-      {
-        type: 'heatmap',
-        data: odMatrix.map((od) => [od.origin, od.destination, od.count]),
-        label: {
-          show: true,
-          fontSize: 10,
-          formatter: (params: any) => formatNumber(params.value[2]),
+  const odChartOption = useMemo(() => {
+    const xData = stationNames;
+    const yData = stationNames;
+    const data: any[] = [];
+
+    xData.forEach((origin) => {
+      yData.forEach((dest) => {
+        const entry = odMatrix.find((od) => od.origin === origin && od.destination === dest);
+        if (entry) {
+          const isHighlighted =
+            highlightedStation === origin || highlightedStation === dest;
+          data.push([
+            origin,
+            dest,
+            entry.count,
+            {
+              itemStyle: isHighlighted
+                ? {
+                    borderColor: '#F53F3F',
+                    borderWidth: 2,
+                    shadowBlur: 8,
+                    shadowColor: 'rgba(245, 63, 63, 0.4)',
+                  }
+                : undefined,
+            },
+          ]);
+        } else if (origin !== dest) {
+          data.push([origin, dest, 0]);
+        }
+      });
+    });
+
+    return {
+      tooltip: {
+        formatter: (params: any) => {
+          if (params.data[2] === 0) {
+            return `${params.data[0]} → ${params.data[1]}<br/>暂无客流数据`;
+          }
+          return `${params.data[0]} → ${params.data[1]}<br/>客流: ${formatNumber(params.data[2])}人次`;
         },
-        emphasis: {
-          itemStyle: {
-            shadowBlur: 10,
-            shadowColor: 'rgba(0, 0, 0, 0.5)',
+      },
+      visualMap: {
+        min: 0,
+        max: 1000,
+        calculable: true,
+        orient: 'horizontal',
+        left: 'center',
+        bottom: '2%',
+        inRange: {
+          color: ['#F7F8FA', '#E8F3FF', '#165DFF'],
+        },
+      },
+      series: [
+        {
+          type: 'heatmap',
+          data: data,
+          label: {
+            show: true,
+            fontSize: 9,
+            formatter: (params: any) => {
+              return params.value[2] > 0 ? formatNumber(params.value[2]) : '';
+            },
+          },
+          emphasis: {
+            itemStyle: {
+              shadowBlur: 10,
+              shadowColor: 'rgba(0, 0, 0, 0.5)',
+            },
+          },
+        },
+      ],
+      xAxis: {
+        type: 'category',
+        data: xData,
+        splitArea: { show: true },
+        axisLabel: {
+          interval: 0,
+          rotate: 45,
+          fontSize: 10,
+          formatter: (value: string) => {
+            return highlightedStation === value
+              ? `{highlight|${value}}`
+              : value;
+          },
+          rich: {
+            highlight: {
+              color: '#F53F3F',
+              fontWeight: 'bold',
+            },
           },
         },
       },
-    ],
-    xAxis: {
-      type: 'category',
-      data: [...new Set(odMatrix.map((od) => od.origin))],
-      splitArea: { show: true },
-      axisLabel: {
-        interval: 0,
-        rotate: 30,
-        fontSize: 10,
+      yAxis: {
+        type: 'category',
+        data: yData,
+        splitArea: { show: true },
+        axisLabel: {
+          fontSize: 10,
+          formatter: (value: string) => {
+            return highlightedStation === value
+              ? `{highlight|${value}}`
+              : value;
+          },
+          rich: {
+            highlight: {
+              color: '#F53F3F',
+              fontWeight: 'bold',
+            },
+          },
+        },
       },
-    },
-    yAxis: {
-      type: 'category',
-      data: [...new Set(odMatrix.map((od) => od.destination))],
-      splitArea: { show: true },
-      axisLabel: {
-        fontSize: 10,
+      grid: {
+        left: '12%',
+        right: '5%',
+        top: '5%',
+        bottom: '18%',
       },
-    },
+    };
+  }, [stationNames, odMatrix, highlightedStation]);
+
+  const onOdChartClick = (params: any) => {
+    if (params.componentType === 'xAxis' || params.componentType === 'yAxis') {
+      const clickedName = params.value;
+      setHighlightedStation((prev) => (prev === clickedName ? '' : clickedName));
+    } else if (params.componentType === 'series') {
+      const origin = params.data[0];
+      const dest = params.data[1];
+      if (highlightedStation === origin || highlightedStation === dest) {
+        setHighlightedStation('');
+      } else {
+        setHighlightedStation(origin);
+      }
+    }
   };
 
   if (loading) {
@@ -437,6 +562,128 @@ const RouteDetail = () => {
 
       <div className="card p-5">
         <div className="flex items-center justify-between mb-4">
+          <h3 className="text-lg font-bold text-neutral-800">在途车辆分布</h3>
+          <div className="flex items-center gap-4 text-sm">
+            <div className="flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-success-500"></span>
+              <span className="text-neutral-500">正常行驶</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-info-500"></span>
+              <span className="text-neutral-500">即将到站</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-warning-500"></span>
+              <span className="text-neutral-500">减速中</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="relative mb-6 px-8">
+          <div className="relative h-16">
+            <div className="absolute top-1/2 left-0 right-0 h-2 bg-neutral-200 rounded-full -translate-y-1/2"></div>
+            {stations.map((station, idx) => {
+              const leftPercent = stations.length > 1
+                ? (idx / (stations.length - 1)) * 100
+                : 50;
+              return (
+                <div
+                  key={station.id}
+                  className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 flex flex-col items-center"
+                  style={{ left: `${leftPercent}%` }}
+                >
+                  <div className="w-4 h-4 rounded-full bg-primary-500 border-2 border-white shadow-sm"></div>
+                  <div className="mt-2 text-xs text-neutral-500 whitespace-nowrap max-w-16 truncate">
+                    {station.name}
+                  </div>
+                </div>
+              );
+            })}
+            {vehiclesWithPosition.map((vehicle) => {
+              const leftPercent = stations.length > 1
+                ? (vehicle.position / (stations.length - 1)) * 100
+                : 50;
+              return (
+                <div
+                  key={vehicle.vehicleId}
+                  className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 z-10"
+                  style={{ left: `${leftPercent}%` }}
+                >
+                  <div
+                    className={`w-8 h-8 rounded-full flex items-center justify-center shadow-lg border-2 border-white ${
+                      vehicle.speed <= 10
+                        ? 'bg-warning-500'
+                        : vehicle.speed <= 20
+                        ? 'bg-info-500'
+                        : 'bg-success-500'
+                    }`}
+                    title={`${vehicle.vehicleId} - ${vehicle.speed}km/h`}
+                  >
+                    <Bus className="w-4 h-4 text-white" />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+          {vehiclesWithPosition.map((vehicle) => {
+            const nextStationIdx = stations.findIndex(s => s.name === vehicle.nextStation);
+            const prevStationIdx = Math.max(0, nextStationIdx - 1);
+            return (
+              <div
+                key={vehicle.vehicleId}
+                className="p-3 border border-neutral-200 rounded-lg hover:border-primary-300 hover:shadow-sm transition-all"
+              >
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-sm font-semibold text-neutral-800">
+                    {vehicle.vehicleId.split('-').slice(-2).join('-')}
+                  </span>
+                  <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${vehicle.status.className}`}>
+                    <span className={`w-1.5 h-1.5 rounded-full ${vehicle.status.dotColor}`}></span>
+                    {vehicle.status.label}
+                  </span>
+                </div>
+                <div className="space-y-1 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="text-neutral-500 flex items-center gap-1">
+                      <Gauge className="w-3 h-3" />
+                      速度
+                    </span>
+                    <span className="font-medium text-neutral-700">{vehicle.speed} km/h</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-neutral-500 flex items-center gap-1">
+                      <Navigation className="w-3 h-3" />
+                      下一站
+                    </span>
+                    <span className="font-medium text-neutral-700 truncate max-w-24" title={vehicle.nextStation}>
+                      {vehicle.nextStation}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-neutral-500 flex items-center gap-1">
+                      <MapPin className="w-3 h-3" />
+                      位置
+                    </span>
+                    <span className="font-medium text-neutral-700">
+                      {stations[prevStationIdx]?.name || '-'} → {vehicle.nextStation}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-neutral-500">距下一站</span>
+                    <span className="font-medium text-neutral-700">{vehicle.distanceToNext} m</span>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="card p-5">
+        <div className="flex items-center justify-between mb-4">
           <h3 className="text-lg font-bold text-neutral-800">数据分析</h3>
           <div className="flex bg-neutral-100 rounded-lg p-1">
             <button
@@ -472,6 +719,21 @@ const RouteDetail = () => {
           </div>
         </div>
 
+        {activeTab === 'od' && (
+          <div className="flex items-center gap-2 mb-3 px-1">
+            <Info className="w-4 h-4 text-primary-500" />
+            <span className="text-sm text-neutral-500">点击站点名突出对应客流关系</span>
+            {highlightedStation && (
+              <button
+                onClick={() => setHighlightedStation('')}
+                className="ml-auto text-xs text-primary-600 hover:text-primary-700 underline"
+              >
+                清除高亮
+              </button>
+            )}
+          </div>
+        )}
+
         <div className="h-80">
           {activeTab === 'passenger' && (
             passengerLoading ? (
@@ -486,7 +748,13 @@ const RouteDetail = () => {
             <ReactECharts option={onTimeChartOption} style={{ height: '100%' }} />
           )}
           {activeTab === 'od' && (
-            <ReactECharts option={odChartOption} style={{ height: '100%' }} />
+            <ReactECharts
+              option={odChartOption}
+              style={{ height: '100%' }}
+              onEvents={{
+                click: onOdChartClick,
+              }}
+            />
           )}
         </div>
       </div>

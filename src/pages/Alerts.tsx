@@ -111,12 +111,51 @@ const Alerts = () => {
     }
   };
 
+  const roleOrder = ['dispatcher', 'company', 'bureau'];
+
+  const isStepBlocked = (role: string, approvalFlow: Alert['approvalFlow']): boolean => {
+    const currentIndex = roleOrder.indexOf(role);
+    if (currentIndex <= 0) return false;
+    const prevRole = roleOrder[currentIndex - 1];
+    const prevStep = approvalFlow.find(s => s.role === prevRole);
+    return !prevStep || prevStep.status !== 'approved';
+  };
+
+  const hasRejected = (approvalFlow: Alert['approvalFlow']): boolean => {
+    return approvalFlow.some(s => s.status === 'rejected');
+  };
+
+  const getProgressText = (approvalFlow: Alert['approvalFlow']): string => {
+    if (hasRejected(approvalFlow)) {
+      return '审批流程已终止';
+    }
+    const allApproved = approvalFlow.every(s => s.status === 'approved');
+    if (allApproved) {
+      return '审批完成';
+    }
+    const dispatcher = approvalFlow.find(s => s.role === 'dispatcher');
+    const company = approvalFlow.find(s => s.role === 'company');
+    if (dispatcher?.status !== 'approved') {
+      return '当前进度：等待调度员初审';
+    }
+    if (company?.status !== 'approved') {
+      return '当前进度：等待公交公司复核';
+    }
+    return '当前进度：等待交通局批准';
+  };
+
+  const getProcessedSteps = (approvalFlow: Alert['approvalFlow']) => {
+    return approvalFlow
+      .filter(s => s.status !== 'pending' && s.approvedAt)
+      .sort((a, b) => new Date(b.approvedAt).getTime() - new Date(a.approvedAt).getTime());
+  };
+
   const handleAcknowledge = async (alertId: string) => {
     try {
-      await api.post(`/alerts/${alertId}/acknowledge`);
-      const updater = (a: Alert) => (a.id === alertId ? { ...a, status: 'processing' as const } : a);
-      setAlerts((prev) => prev.map(updater));
-      setSelectedAlert((prev) => (prev && prev.id === alertId ? updater(prev) : prev));
+      const res = await api.post(`/alerts/${alertId}/acknowledge`);
+      const updatedAlert = res.data.data as Alert;
+      setAlerts((prev) => prev.map((a) => (a.id === alertId ? updatedAlert : a)));
+      setSelectedAlert((prev) => (prev && prev.id === alertId ? updatedAlert : prev));
     } catch (error) {
       console.error('Failed to acknowledge alert:', error);
     }
@@ -158,10 +197,10 @@ const Alerts = () => {
 
   const handleResolve = async (alertId: string) => {
     try {
-      await api.post(`/alerts/${alertId}/resolve`);
-      const updater = (a: Alert) => (a.id === alertId ? { ...a, status: 'resolved' as const } : a);
-      setAlerts((prev) => prev.map(updater));
-      setSelectedAlert((prev) => (prev && prev.id === alertId ? updater(prev) : prev));
+      const res = await api.post(`/alerts/${alertId}/resolve`);
+      const updatedAlert = res.data.data as Alert;
+      setAlerts((prev) => prev.map((a) => (a.id === alertId ? updatedAlert : a)));
+      setSelectedAlert((prev) => (prev && prev.id === alertId ? updatedAlert : prev));
     } catch (error) {
       console.error('Failed to resolve alert:', error);
     }
@@ -418,6 +457,12 @@ const Alerts = () => {
                       >
                         {getAlertStatusLabel(alert.status)}
                       </span>
+                      {alert.approvalFlow.some(s => s.status === 'rejected') && (
+                        <span className="status-badge bg-danger-50 text-danger-700 flex items-center gap-1">
+                          <XCircle className="w-3 h-3" />
+                          已驳回
+                        </span>
+                      )}
                       <span
                         className={`status-badge ${
                           isLevel2 ? 'status-critical' : 'status-alert'
@@ -524,6 +569,25 @@ const Alerts = () => {
                   </h4>
                   <span
                     className={`status-badge ${
+                      selectedAlert.status === 'pending'
+                        ? 'status-alert'
+                        : selectedAlert.status === 'processing'
+                        ? 'bg-primary-50 text-primary-700'
+                        : selectedAlert.status === 'approved'
+                        ? 'status-normal'
+                        : 'bg-neutral-100 text-neutral-600'
+                    }`}
+                  >
+                    {getAlertStatusLabel(selectedAlert.status)}
+                  </span>
+                  {hasRejected(selectedAlert.approvalFlow) && (
+                    <span className="status-badge bg-danger-50 text-danger-700 flex items-center gap-1">
+                      <XCircle className="w-3 h-3" />
+                      已驳回
+                    </span>
+                  )}
+                  <span
+                    className={`status-badge ${
                       selectedAlert.level === 2 ? 'status-critical' : 'status-alert'
                     }`}
                   >
@@ -582,109 +646,197 @@ const Alerts = () => {
                   <User className="w-4 h-4" />
                   三级审批流程
                 </h5>
+
+                {hasRejected(selectedAlert.approvalFlow) && (
+                  <div className="mb-4 p-3 bg-danger-50 border border-danger-200 rounded-lg flex items-center gap-2">
+                    <XCircle className="w-5 h-5 text-danger-500" />
+                    <span className="font-medium text-danger-700">已驳回</span>
+                  </div>
+                )}
+
+                <div className="mb-4 p-3 bg-primary-50 border border-primary-200 rounded-lg">
+                  <p className="text-sm font-medium text-primary-700">
+                    {getProgressText(selectedAlert.approvalFlow)}
+                  </p>
+                </div>
+
                 <div className="relative">
                   <div className="absolute left-4 top-6 bottom-6 w-0.5 bg-neutral-200"></div>
-                  {selectedAlert.approvalFlow.map((step, index) => (
-                    <div
-                      key={step.id}
-                      className="relative flex items-start gap-4 pb-6 last:pb-0"
-                    >
+                  {selectedAlert.approvalFlow.map((step, index) => {
+                    const isBlocked = step.status === 'pending' && isStepBlocked(step.role, selectedAlert.approvalFlow);
+                    const isRejectedFlow = hasRejected(selectedAlert.approvalFlow);
+                    const canOperate = step.status === 'pending' && !isBlocked && !isRejectedFlow && selectedAlert.status !== 'resolved';
+                    return (
                       <div
-                        className={`w-8 h-8 rounded-full flex items-center justify-center z-10 ${
-                          step.status === 'approved'
-                            ? 'bg-success-500'
-                            : step.status === 'rejected'
-                            ? 'bg-danger-500'
-                            : 'bg-neutral-300'
-                        }`}
+                        key={step.id}
+                        className="relative flex items-start gap-4 pb-6 last:pb-0"
                       >
-                        {getApprovalStatusIcon(step.status)}
-                      </div>
-                      <div className="flex-1 pt-1">
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="font-medium text-neutral-800">
-                            {getApprovalRoleLabel(step.role)}
-                          </span>
-                          <span
-                            className={`text-sm ${
-                              step.status === 'approved'
-                                ? 'text-success-600'
-                                : step.status === 'rejected'
-                                ? 'text-danger-600'
-                                : 'text-neutral-400'
-                            }`}
-                          >
-                            {step.status === 'approved'
-                              ? '已通过'
+                        <div
+                          className={`w-8 h-8 rounded-full flex items-center justify-center z-10 ${
+                            step.status === 'approved'
+                              ? 'bg-success-500'
                               : step.status === 'rejected'
-                              ? '已驳回'
-                              : '待处理'}
-                          </span>
+                              ? 'bg-danger-500'
+                              : isBlocked || isRejectedFlow
+                              ? 'bg-neutral-200'
+                              : 'bg-neutral-300'
+                          }`}
+                        >
+                          {getApprovalStatusIcon(step.status)}
                         </div>
-                        {step.approver && (
+                        <div className="flex-1 pt-1">
+                          <div className="flex items-center justify-between mb-1">
+                            <span className="font-medium text-neutral-800">
+                              {getApprovalRoleLabel(step.role)}
+                            </span>
+                            <span
+                              className={`text-sm ${
+                                step.status === 'approved'
+                                  ? 'text-success-600'
+                                  : step.status === 'rejected'
+                                  ? 'text-danger-600'
+                                  : isBlocked || isRejectedFlow
+                                  ? 'text-neutral-300'
+                                  : 'text-neutral-400'
+                              }`}
+                            >
+                              {step.status === 'approved'
+                                ? '已通过'
+                                : step.status === 'rejected'
+                                ? '已驳回'
+                                : '待处理'}
+                            </span>
+                          </div>
+                          {step.approver && (
+                            <p className="text-sm text-neutral-500 mb-1">
+                              审批人: {step.approver}
+                            </p>
+                          )}
+                          {step.comment && (
+                            <p className="text-sm text-neutral-600 bg-neutral-50 p-2 rounded">
+                              {step.comment}
+                            </p>
+                          )}
+                          {step.approvedAt && (
+                            <p className="text-xs text-neutral-400 mt-1 flex items-center gap-1">
+                              <Calendar className="w-3 h-3" />
+                              {formatDateTime(step.approvedAt)}
+                            </p>
+                          )}
+
+                          {canOperate && (
+                            <div className="mt-3 space-y-2">
+                              {getUserApprovalRole(user?.role) === step.role ? (
+                                <>
+                                  <textarea
+                                    value={approvalComment}
+                                    onChange={(e) => setApprovalComment(e.target.value)}
+                                    placeholder="请输入审批意见..."
+                                    className="input-field text-sm"
+                                    rows={2}
+                                  />
+                                  <div className="flex gap-2">
+                                    <button
+                                      onClick={() =>
+                                        handleApprove(selectedAlert.id, 'approved')
+                                      }
+                                      disabled={submitting}
+                                      className="btn-primary text-sm flex items-center gap-1"
+                                    >
+                                      <Check className="w-4 h-4" />
+                                      通过
+                                    </button>
+                                    <button
+                                      onClick={() =>
+                                        handleApprove(selectedAlert.id, 'rejected')
+                                      }
+                                      disabled={submitting}
+                                      className="btn-danger text-sm flex items-center gap-1"
+                                    >
+                                      <XCircle className="w-4 h-4" />
+                                      驳回
+                                    </button>
+                                  </div>
+                                </>
+                              ) : (
+                                <p className="text-sm text-neutral-400 flex items-center gap-1">
+                                  <Info className="w-4 h-4" />
+                                  当前账号无权处理此步骤
+                                </p>
+                              )}
+                            </div>
+                          )}
+
+                          {step.status === 'pending' && (isBlocked || isRejectedFlow) && selectedAlert.status !== 'resolved' && (
+                            <div className="mt-3">
+                              <p className="text-sm text-neutral-400 flex items-center gap-1">
+                                <Info className="w-4 h-4" />
+                                {isRejectedFlow ? '审批流程已终止' : '等待上一环节处理完成'}
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {getProcessedSteps(selectedAlert.approvalFlow).length > 0 && (
+                <div>
+                  <h5 className="font-medium text-neutral-800 mb-3 flex items-center gap-2">
+                    <Clock className="w-4 h-4" />
+                    审批记录
+                  </h5>
+                  <div className="relative pl-2">
+                    <div className="absolute left-5 top-3 bottom-3 w-0.5 bg-neutral-200"></div>
+                    {getProcessedSteps(selectedAlert.approvalFlow).map((step, index) => (
+                      <div
+                        key={step.id}
+                        className="relative flex items-start gap-4 pb-5 last:pb-0"
+                      >
+                        <div
+                          className={`w-3 h-3 rounded-full z-10 mt-1.5 ${
+                            step.status === 'approved'
+                              ? 'bg-success-500'
+                              : 'bg-danger-500'
+                          }`}
+                        ></div>
+                        <div className="flex-1">
+                          <div className="flex items-center justify-between mb-1">
+                            <span className="font-medium text-neutral-800 flex items-center gap-2">
+                              {getApprovalRoleLabel(step.role)}
+                              {step.status === 'approved' ? (
+                                <span className="text-success-600 text-sm flex items-center gap-1">
+                                  <Check className="w-4 h-4" />
+                                  通过
+                                </span>
+                              ) : (
+                                <span className="text-danger-600 text-sm flex items-center gap-1">
+                                  <XCircle className="w-4 h-4" />
+                                  驳回
+                                </span>
+                              )}
+                            </span>
+                          </div>
                           <p className="text-sm text-neutral-500 mb-1">
                             审批人: {step.approver}
                           </p>
-                        )}
-                        {step.comment && (
-                          <p className="text-sm text-neutral-600 bg-neutral-50 p-2 rounded">
-                            {step.comment}
-                          </p>
-                        )}
-                        {step.approvedAt && (
-                          <p className="text-xs text-neutral-400 mt-1 flex items-center gap-1">
+                          {step.comment && (
+                            <p className="text-sm text-neutral-600 bg-neutral-50 p-2 rounded mb-1">
+                              {step.comment}
+                            </p>
+                          )}
+                          <p className="text-xs text-neutral-400 flex items-center gap-1">
                             <Calendar className="w-3 h-3" />
                             {formatDateTime(step.approvedAt)}
                           </p>
-                        )}
-
-                        {step.status === 'pending' && selectedAlert.status !== 'resolved' && (
-                          <div className="mt-3 space-y-2">
-                            {getUserApprovalRole(user?.role) === step.role ? (
-                              <>
-                                <textarea
-                                  value={approvalComment}
-                                  onChange={(e) => setApprovalComment(e.target.value)}
-                                  placeholder="请输入审批意见..."
-                                  className="input-field text-sm"
-                                  rows={2}
-                                />
-                                <div className="flex gap-2">
-                                  <button
-                                    onClick={() =>
-                                      handleApprove(selectedAlert.id, 'approved')
-                                    }
-                                    disabled={submitting}
-                                    className="btn-primary text-sm flex items-center gap-1"
-                                  >
-                                    <Check className="w-4 h-4" />
-                                    通过
-                                  </button>
-                                  <button
-                                    onClick={() =>
-                                      handleApprove(selectedAlert.id, 'rejected')
-                                    }
-                                    disabled={submitting}
-                                    className="btn-danger text-sm flex items-center gap-1"
-                                  >
-                                    <XCircle className="w-4 h-4" />
-                                    驳回
-                                  </button>
-                                </div>
-                              </>
-                            ) : (
-                              <p className="text-sm text-neutral-400 flex items-center gap-1">
-                                <Info className="w-4 h-4" />
-                                当前账号无权处理此步骤
-                              </p>
-                            )}
-                          </div>
-                        )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div className="flex gap-3 pt-4 border-t border-neutral-200">
                 {selectedAlert.status === 'pending' && (

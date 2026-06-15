@@ -231,6 +231,24 @@ router.post('/:id/approve', authMiddleware, (req: AuthRequest, res: Response): v
     return;
   }
 
+  const hasRejected = alert.approvalFlow.some(s => s.status === 'rejected');
+  if (hasRejected) {
+    errorResponse(res, '审批流程已终止，无法继续审批', 403);
+    return;
+  }
+
+  const roleOrder = ['dispatcher', 'company', 'bureau'];
+  const currentIndex = roleOrder.indexOf(role);
+
+  if (currentIndex > 0) {
+    const prevRole = roleOrder[currentIndex - 1];
+    const prevStep = alert.approvalFlow.find(s => s.role === prevRole);
+    if (prevStep && prevStep.status !== 'approved') {
+      errorResponse(res, '前一步尚未审批，无法提前审批当前步骤', 403);
+      return;
+    }
+  }
+
   const step = alert.approvalFlow.find(s => s.role === role);
   if (!step) {
     errorResponse(res, '审批步骤不存在', 400);

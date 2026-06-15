@@ -4,10 +4,6 @@ import { authMiddleware, getEffectiveScope, type AuthRequest } from '../middlewa
 import {
   mockRoutes,
   mockStations,
-  beijingStationNames,
-  shanghaiStationNames,
-  guangzhouStationNames,
-  shenzhenStationNames,
   generatePassengerFlow,
   generateVehicleGPS,
   filterRoutesByLocation,
@@ -48,30 +44,14 @@ const validateRouteAccess = (
   return route;
 };
 
-const getCityStationNames = (cityName: string): string[] => {
-  switch (cityName) {
-    case '北京市':
-      return beijingStationNames;
-    case '上海市':
-      return shanghaiStationNames;
-    case '广州市':
-      return guangzhouStationNames;
-    case '深圳市':
-      return shenzhenStationNames;
-    default:
-      return beijingStationNames;
-  }
-};
-
 const generateODMatrixForRoute = (route: Route): ODEntry[] => {
-  const stationNames = getCityStationNames(route.city);
-  const count = Math.min(route.stationCount, stationNames.length, 8);
-  const routeStationNames = stationNames.slice(0, count);
+  const routeStations = getStationsForRoute(route);
+  const routeStationNames = routeStations.map(s => s.name);
   const odMatrix: ODEntry[] = [];
 
   for (let i = 0; i < routeStationNames.length; i++) {
-    for (let j = i + 1; j < routeStationNames.length; j++) {
-      if (Math.random() > 0.3) {
+    for (let j = 0; j < routeStationNames.length; j++) {
+      if (i !== j && Math.random() > 0.3) {
         odMatrix.push({
           origin: routeStationNames[i],
           destination: routeStationNames[j],
