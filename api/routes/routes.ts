@@ -1,30 +1,24 @@
 import { Router, type Response } from 'express';
-import { successResponse } from '../utils/response.js';
-import { authMiddleware, type AuthRequest } from '../middleware/auth.js';
+import { successResponse, errorResponse } from '../utils/response.js';
+import { authMiddleware, getEffectiveScope, type AuthRequest } from '../middleware/auth.js';
 import {
   mockRoutes,
   mockStations,
   generatePassengerFlow,
   mockODMatrix,
   generateVehicleGPS,
+  filterRoutesByLocation,
 } from '../../shared/mockData.js';
 import type { Route, Station, PassengerFlow, ODEntry, VehicleGPS } from '../../shared/types.js';
 
 const router = Router();
 
 router.get('/', authMiddleware, (req: AuthRequest, res: Response): void => {
-  const city = req.query.city as string;
-  const district = req.query.district as string;
+  const { city, district } = getEffectiveScope(req);
   const status = req.query.status as string;
 
-  let data: Route[] = [...mockRoutes];
+  let data: Route[] = filterRoutesByLocation([...mockRoutes], city, district);
 
-  if (city) {
-    data = data.filter(r => r.city === city);
-  }
-  if (district) {
-    data = data.filter(r => r.district === district);
-  }
   if (status) {
     data = data.filter(r => r.status === status);
   }
@@ -37,7 +31,17 @@ router.get('/:id', authMiddleware, (req: AuthRequest, res: Response): void => {
   const route = mockRoutes.find(r => r.id === id);
 
   if (!route) {
-    successResponse(res, null, '线路不存在');
+    errorResponse(res, '线路不存在', 404);
+    return;
+  }
+
+  const { city, district } = getEffectiveScope(req);
+  if (city && route.city !== city) {
+    errorResponse(res, '权限不足，无法访问该线路', 403);
+    return;
+  }
+  if (district && route.district !== district) {
+    errorResponse(res, '权限不足，无法访问该线路', 403);
     return;
   }
 

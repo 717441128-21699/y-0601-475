@@ -57,6 +57,8 @@ export interface Alert {
   city?: string;
   district?: string;
   autoUpgraded?: boolean;
+  consecutiveDays?: number;
+  peakPeriod?: string;
 }
 
 export interface AutoCheckResult {
@@ -64,6 +66,7 @@ export interface AutoCheckResult {
   newAlerts: number;
   upgradedAlerts: number;
   upgradedAlertIds: string[];
+  alerts: Alert[];
 }
 
 export interface ApprovalStep {
@@ -138,6 +141,7 @@ export interface User {
 }
 
 export interface HeatmapPoint {
+  stationId: string;
   lng: number;
   lat: number;
   value: number;

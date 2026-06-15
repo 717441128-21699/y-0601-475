@@ -151,10 +151,14 @@ const Alerts = () => {
     setAutoChecking(true);
     setAutoCheckResult(null);
     try {
-      const res = await api.post('/alerts/auto-check');
+      const params = new URLSearchParams();
+      if (effectiveCity) params.append('city', effectiveCity);
+      if (effectiveDistrict) params.append('district', effectiveDistrict);
+
+      const res = await api.post(`/alerts/auto-check?${params.toString()}`);
       const result = res.data.data as AutoCheckResult;
       setAutoCheckResult(result);
-      await fetchData();
+      setAlerts(result.alerts);
     } catch (error) {
       console.error('Failed to auto-check alerts:', error);
     } finally {
@@ -409,8 +413,20 @@ const Alerts = () => {
                       )}
                     </div>
 
-                    <div className="flex items-center gap-4 text-sm text-neutral-500 mb-3">
+                    <div className="flex items-center gap-4 text-sm text-neutral-500 mb-3 flex-wrap">
                       <span>{getAlertTypeLabel(alert.type)}</span>
+                      {alert.type === 'on_time' && alert.consecutiveDays && alert.consecutiveDays > 0 && (
+                        <span className="flex items-center gap-1">
+                          <Clock className="w-3 h-3" />
+                          连续{alert.consecutiveDays}天不达标
+                        </span>
+                      )}
+                      {alert.type === 'load_factor' && alert.peakPeriod && (
+                        <span className="flex items-center gap-1">
+                          <Clock className="w-3 h-3" />
+                          {alert.peakPeriod}
+                        </span>
+                      )}
                       <span className="flex items-center gap-1">
                         <Clock className="w-3 h-3" />
                         {getRemainingTime(alert.deadline)}
@@ -493,6 +509,22 @@ const Alerts = () => {
                   >
                     {getAlertLevelLabel(selectedAlert.level)}
                   </span>
+                </div>
+                <p className="text-sm text-neutral-500 mb-3">
+                  {getAlertTypeLabel(selectedAlert.type)} · 触发于{' '}
+                  {formatDateTime(selectedAlert.triggeredAt)}
+                </p>
+                <div className="flex flex-wrap gap-3 mb-4">
+                  {selectedAlert.type === 'on_time' && selectedAlert.consecutiveDays && selectedAlert.consecutiveDays > 0 && (
+                    <span className="status-badge bg-warning-50 text-warning-700">
+                      连续 {selectedAlert.consecutiveDays} 天不达标
+                    </span>
+                  )}
+                  {selectedAlert.type === 'load_factor' && selectedAlert.peakPeriod && (
+                    <span className="status-badge bg-warning-50 text-warning-700">
+                      {selectedAlert.peakPeriod}
+                    </span>
+                  )}
                   {selectedAlert.autoUpgraded && (
                     <span className="status-badge bg-gradient-to-r from-danger-500 to-warning-500 text-white flex items-center gap-1">
                       <Zap className="w-3 h-3" />
@@ -500,10 +532,6 @@ const Alerts = () => {
                     </span>
                   )}
                 </div>
-                <p className="text-sm text-neutral-500">
-                  {getAlertTypeLabel(selectedAlert.type)} · 触发于{' '}
-                  {formatDateTime(selectedAlert.triggeredAt)}
-                </p>
               </div>
 
               <div

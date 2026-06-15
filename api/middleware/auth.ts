@@ -61,3 +61,45 @@ export const roleMiddleware = (allowedRoles: string[]) => {
     next();
   };
 };
+
+export interface Scope {
+  city?: string;
+  district?: string;
+}
+
+export const getEffectiveScope = (req: AuthRequest): Scope => {
+  const user = req.user;
+
+  if (!user) {
+    return {};
+  }
+
+  const queryCity = req.query.city as string;
+  const queryDistrict = req.query.district as string;
+
+  switch (user.role) {
+    case 'bureau_admin':
+      return {
+        city: queryCity || undefined,
+        district: queryDistrict || undefined,
+      };
+
+    case 'company_admin':
+      return {
+        city: user.city,
+        district: queryDistrict || undefined,
+      };
+
+    case 'dispatcher':
+      return {
+        city: user.city,
+        district: user.district,
+      };
+
+    default:
+      return {
+        city: user.city,
+        district: user.district,
+      };
+  }
+};

@@ -1,5 +1,4 @@
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
-import { useEffect, useState } from 'react';
 import { useAuthStore } from './store/useAuthStore';
 import Layout from './components/Layout';
 import Login from './pages/Login';
@@ -19,20 +18,6 @@ interface ProtectedRouteProps {
 const ProtectedRoute = ({ children, requiredRoles = [] }: ProtectedRouteProps) => {
   const { isAuthenticated, token, user } = useAuthStore();
   const location = useLocation();
-  const [checking, setChecking] = useState(true);
-
-  useEffect(() => {
-    const timer = setTimeout(() => setChecking(false), 300);
-    return () => clearTimeout(timer);
-  }, []);
-
-  if (checking) {
-    return (
-      <div className="flex items-center justify-center h-screen">
-        <div className="animate-spin rounded-full h-12 w-12 border-4 border-primary-500 border-t-transparent"></div>
-      </div>
-    );
-  }
 
   if (!isAuthenticated || !token) {
     return <Navigate to="/login" state={{ from: location }} replace />;

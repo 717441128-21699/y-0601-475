@@ -1,17 +1,18 @@
 import { Router, type Response } from 'express';
 import { successResponse, errorResponse } from '../utils/response.js';
-import { authMiddleware, type AuthRequest } from '../middleware/auth.js';
-import { mockCapacityForecasts, filterForecastsByLocation } from '../../shared/mockData.js';
+import { authMiddleware, getEffectiveScope, type AuthRequest } from '../middleware/auth.js';
+import { mockCapacityForecasts, filterForecastsByLocation, mockRoutes } from '../../shared/mockData.js';
 import type { CapacityForecast, ForecastResult } from '../../shared/types.js';
 import XLSX from 'xlsx';
 
 const router = Router();
 
-const getLocationFilters = (req: AuthRequest): { city?: string; district?: string } => {
-  const isBureauAdmin = req.user?.role === 'bureau_admin';
-  const city = (req.query.city as string) || (isBureauAdmin ? undefined : req.user?.city);
-  const district = (req.query.district as string) || (isBureauAdmin ? undefined : req.user?.district);
-  return { city, district };
+const isForecastInScope = (forecast: CapacityForecast, city?: string, district?: string): boolean => {
+  const route = mockRoutes.find(r => r.id === forecast.routeId);
+  if (!route) return false;
+  if (city && route.city !== city) return false;
+  if (district && route.district !== district) return false;
+  return true;
 };
 
 router.get('/upload-template', authMiddleware, (_req: AuthRequest, res: Response): void => {
@@ -62,7 +63,7 @@ router.post('/upload', authMiddleware, async (req: AuthRequest, res: Response): 
 });
 
 router.get('/demo', authMiddleware, (req: AuthRequest, res: Response): void => {
-  const { city, district } = getLocationFilters(req);
+  const { city, district } = getEffectiveScope(req);
   const forecasts = filterForecastsByLocation([...mockCapacityForecasts], city, district);
   const result: ForecastResult = {
     holidayPlanId: `plan-demo-${Date.now()}`,
@@ -73,12 +74,34 @@ router.get('/demo', authMiddleware, (req: AuthRequest, res: Response): void => {
 });
 
 router.get('/:id', authMiddleware, (req: AuthRequest, res: Response): void => {
-  const { city, district } = getLocationFilters(req);
-  const data: CapacityForecast[] = filterForecastsByLocation([...mockCapacityForecasts], city, district);
+  const { city, district } = getEffectiveScope(req);
+  const forecasts = filterForecastsByLocation([...mockCapacityForecasts], city, district);
+  const { id } = req.params;
+  const data = forecasts.find(f => f.routeId === id);
+  
+  if (!data) {
+    const allForecast = mockCapacityForecasts.find(f => f.routeId === id);
+    if (allForecast && !isForecastInScope(allForecast, city, district)) {
+      errorResponse(res, '权限不足，无法访问该预测', 403);
+      return;
+    }
+    errorResponse(res, '预测不存在', 404);
+    return;
+  }
+  
   successResponse(res, data);
 });
 
 router.post('/:id/confirm', authMiddleware, (req: AuthRequest, res: Response): void => {
+  const { id } = req.params;
+  const { city, district } = getEffectiveScope(req);
+  
+  const forecast = mockCapacityForecasts.find(f => f.routeId === id);
+  if (forecast && !isForecastInScope(forecast, city, district)) {
+    errorResponse(res, '权限不足，无法操作该预测', 403);
+    return;
+  }
+
   const { adjustments } = req.body as { adjustments: Array<{ id: string; confirmed: boolean }> };
 
   successResponse(res, {

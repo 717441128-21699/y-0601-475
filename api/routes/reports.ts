@@ -1,6 +1,6 @@
 import { Router, type Response } from 'express';
 import { successResponse, errorResponse } from '../utils/response.js';
-import { authMiddleware, roleMiddleware, type AuthRequest } from '../middleware/auth.js';
+import { authMiddleware, roleMiddleware, getEffectiveScope, type AuthRequest } from '../middleware/auth.js';
 import { mockWeeklyReports } from '../../shared/mockData.js';
 import type { WeeklyReport } from '../../shared/types.js';
 
@@ -11,7 +11,7 @@ router.get(
   authMiddleware,
   roleMiddleware(['company_admin', 'bureau_admin']),
   (req: AuthRequest, res: Response): void => {
-    const city = req.query.city as string;
+    const { city } = getEffectiveScope(req);
 
     let data: WeeklyReport[] = [...mockWeeklyReports];
     if (city) {
@@ -35,6 +35,12 @@ router.get(
       return;
     }
 
+    const { city } = getEffectiveScope(req);
+    if (city && report.city !== city) {
+      errorResponse(res, '权限不足，无法访问该报告', 403);
+      return;
+    }
+
     successResponse(res, report as WeeklyReport);
   }
 );
@@ -49,6 +55,12 @@ router.get(
 
     if (!report) {
       errorResponse(res, '报告不存在', 404);
+      return;
+    }
+
+    const { city } = getEffectiveScope(req);
+    if (city && report.city !== city) {
+      errorResponse(res, '权限不足，无法下载该报告', 403);
       return;
     }
 

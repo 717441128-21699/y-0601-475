@@ -190,6 +190,8 @@ const buildAlertsForCity = (routes: Route[], city: string, prefix: string): Aler
       id: `${prefix}-alert-${String(idx * 2 + 1).padStart(3, '0')}`,
       routeId: route.id,
       routeName: route.name,
+      city: route.city,
+      district: route.district,
       type: 'on_time' as const,
       level: 2,
       metric: route.onTimeRate,
@@ -197,6 +199,9 @@ const buildAlertsForCity = (routes: Route[], city: string, prefix: string): Aler
       triggeredAt: `2026-06-${10 + idx}T08:00:00Z`,
       deadline: `2026-06-${14 + idx}T08:00:00Z`,
       status: idx === 0 ? 'processing' : 'pending',
+      autoUpgraded: idx === 0,
+      consecutiveDays: 3,
+      peakPeriod: '',
       approvalFlow: [
         { id: `${prefix}-step-${String(idx * 6 + 1).padStart(3, '0')}`, role: 'dispatcher', status: idx === 0 ? 'approved' : 'pending', approver: idx === 0 ? '调度员' : '', comment: idx === 0 ? '已申请增加高峰加车' : '', approvedAt: idx === 0 ? `2026-06-${10 + idx}T10:30:00Z` : '' },
         { id: `${prefix}-step-${String(idx * 6 + 2).padStart(3, '0')}`, role: 'company', status: idx === 0 ? 'approved' : 'pending', approver: idx === 0 ? '运营经理' : '', comment: idx === 0 ? '同意加车方案' : '', approvedAt: idx === 0 ? `2026-06-${11 + idx}T09:15:00Z` : '' },
@@ -207,6 +212,8 @@ const buildAlertsForCity = (routes: Route[], city: string, prefix: string): Aler
       id: `${prefix}-alert-${String(idx * 2 + 2).padStart(3, '0')}`,
       routeId: route.id,
       routeName: route.name,
+      city: route.city,
+      district: route.district,
       type: 'load_factor' as const,
       level: 1,
       metric: route.loadFactor,
@@ -214,6 +221,9 @@ const buildAlertsForCity = (routes: Route[], city: string, prefix: string): Aler
       triggeredAt: `2026-06-${11 + idx}T09:30:00Z`,
       deadline: `2026-06-${15 + idx}T09:30:00Z`,
       status: 'pending',
+      autoUpgraded: false,
+      consecutiveDays: 0,
+      peakPeriod: '早高峰',
       approvalFlow: [
         { id: `${prefix}-step-${String(idx * 6 + 4).padStart(3, '0')}`, role: 'dispatcher', status: 'pending', approver: '', comment: '', approvedAt: '' },
         { id: `${prefix}-step-${String(idx * 6 + 5).padStart(3, '0')}`, role: 'company', status: 'pending', approver: '', comment: '', approvedAt: '' },
@@ -227,6 +237,8 @@ const buildAlertsForCity = (routes: Route[], city: string, prefix: string): Aler
       id: `${prefix}-alert-${String(criticalRoutes.length * 2 + idx + 1).padStart(3, '0')}`,
       routeId: route.id,
       routeName: route.name,
+      city: route.city,
+      district: route.district,
       type: 'on_time' as const,
       level: 1,
       metric: route.onTimeRate,
@@ -234,6 +246,9 @@ const buildAlertsForCity = (routes: Route[], city: string, prefix: string): Aler
       triggeredAt: `2026-06-${12 + idx}T08:00:00Z`,
       deadline: `2026-06-${16 + idx}T08:00:00Z`,
       status: 'pending',
+      autoUpgraded: false,
+      consecutiveDays: 2,
+      peakPeriod: '',
       approvalFlow: [
         { id: `${prefix}-step-${String(criticalRoutes.length * 6 + idx * 3 + 1).padStart(3, '0')}`, role: 'dispatcher', status: 'pending', approver: '', comment: '', approvedAt: '' },
         { id: `${prefix}-step-${String(criticalRoutes.length * 6 + idx * 3 + 2).padStart(3, '0')}`, role: 'company', status: 'pending', approver: '', comment: '', approvedAt: '' },
@@ -250,6 +265,8 @@ const beijingAlerts: Alert[] = [
     id: 'alert-001',
     routeId: 'route-001',
     routeName: '1路公交',
+    city: '北京市',
+    district: '朝阳区',
     type: 'on_time',
     level: 2,
     metric: 72.5,
@@ -257,6 +274,9 @@ const beijingAlerts: Alert[] = [
     triggeredAt: '2026-06-12T08:00:00Z',
     deadline: '2026-06-16T08:00:00Z',
     status: 'processing',
+    autoUpgraded: true,
+    consecutiveDays: 4,
+    peakPeriod: '',
     approvalFlow: [
       { id: 'step-001', role: 'dispatcher', status: 'approved', approver: '张调度', comment: '已申请增加2台高峰加车，缩短发车间隔至3分钟', approvedAt: '2026-06-12T10:30:00Z' },
       { id: 'step-002', role: 'company', status: 'approved', approver: '李经理', comment: '同意加车方案，已协调车辆调度', approvedAt: '2026-06-13T09:15:00Z' },
@@ -267,6 +287,8 @@ const beijingAlerts: Alert[] = [
     id: 'alert-002',
     routeId: 'route-001',
     routeName: '1路公交',
+    city: '北京市',
+    district: '朝阳区',
     type: 'load_factor',
     level: 2,
     metric: 108.3,
@@ -274,6 +296,9 @@ const beijingAlerts: Alert[] = [
     triggeredAt: '2026-06-11T09:30:00Z',
     deadline: '2026-06-15T09:30:00Z',
     status: 'processing',
+    autoUpgraded: true,
+    consecutiveDays: 0,
+    peakPeriod: '早高峰',
     approvalFlow: [
       { id: 'step-004', role: 'dispatcher', status: 'approved', approver: '张调度', comment: '早高峰7:30-8:30满载率超标，建议增加区间车', approvedAt: '2026-06-11T11:00:00Z' },
       { id: 'step-005', role: 'company', status: 'pending', approver: '', comment: '', approvedAt: '' },
@@ -284,6 +309,8 @@ const beijingAlerts: Alert[] = [
     id: 'alert-003',
     routeId: 'route-002',
     routeName: '57路公交',
+    city: '北京市',
+    district: '海淀区',
     type: 'on_time',
     level: 1,
     metric: 73.8,
@@ -291,6 +318,9 @@ const beijingAlerts: Alert[] = [
     triggeredAt: '2026-06-14T08:00:00Z',
     deadline: '2026-06-16T08:00:00Z',
     status: 'pending',
+    autoUpgraded: false,
+    consecutiveDays: 2,
+    peakPeriod: '',
     approvalFlow: [
       { id: 'step-007', role: 'dispatcher', status: 'pending', approver: '', comment: '', approvedAt: '' },
       { id: 'step-008', role: 'company', status: 'pending', approver: '', comment: '', approvedAt: '' },
@@ -301,6 +331,8 @@ const beijingAlerts: Alert[] = [
     id: 'alert-004',
     routeId: 'route-007',
     routeName: '44路外环',
+    city: '北京市',
+    district: '西城区',
     type: 'on_time',
     level: 2,
     metric: 69.8,
@@ -308,6 +340,9 @@ const beijingAlerts: Alert[] = [
     triggeredAt: '2026-06-10T08:00:00Z',
     deadline: '2026-06-14T08:00:00Z',
     status: 'processing',
+    autoUpgraded: true,
+    consecutiveDays: 5,
+    peakPeriod: '',
     approvalFlow: [
       { id: 'step-010', role: 'dispatcher', status: 'approved', approver: '王调度', comment: '西直门拥堵严重，建议调整绕行方案', approvedAt: '2026-06-10T14:20:00Z' },
       { id: 'step-011', role: 'company', status: 'approved', approver: '赵经理', comment: '同意绕行方案，已上报交通局', approvedAt: '2026-06-11T10:45:00Z' },
@@ -318,6 +353,8 @@ const beijingAlerts: Alert[] = [
     id: 'alert-005',
     routeId: 'route-007',
     routeName: '44路外环',
+    city: '北京市',
+    district: '西城区',
     type: 'load_factor',
     level: 1,
     metric: 115.2,
@@ -325,6 +362,9 @@ const beijingAlerts: Alert[] = [
     triggeredAt: '2026-06-14T09:00:00Z',
     deadline: '2026-06-16T09:00:00Z',
     status: 'pending',
+    autoUpgraded: false,
+    consecutiveDays: 0,
+    peakPeriod: '早高峰',
     approvalFlow: [
       { id: 'step-013', role: 'dispatcher', status: 'pending', approver: '', comment: '', approvedAt: '' },
       { id: 'step-014', role: 'company', status: 'pending', approver: '', comment: '', approvedAt: '' },
@@ -362,6 +402,7 @@ export const generatePassengerFlow = (stationId: string, stationName: string): P
 
 const buildHeatmapData = (stations: Station[]): HeatmapPoint[] => {
   return stations.map((station) => ({
+    stationId: station.id,
     lng: station.lng,
     lat: station.lat,
     value: station.passengerFlow,
@@ -656,19 +697,35 @@ export const filterAlertsByLocation = (
   return alerts.filter((alert) => filteredRouteIds.includes(alert.routeId));
 };
 
+const getCityStations = (cityName: string): Station[] => {
+  switch (cityName) {
+    case '北京市':
+      return beijingStations;
+    case '上海市':
+      return shanghaiStations;
+    case '广州市':
+      return guangzhouStations;
+    case '深圳市':
+      return shenzhenStations;
+    default:
+      return beijingStations;
+  }
+};
+
 export const filterHeatmapByLocation = (
   heatmap: HeatmapPoint[],
   city?: string,
   district?: string
 ): HeatmapPoint[] => {
   if (!city && !district) return heatmap;
-  const filteredRouteStations = filterRoutesByLocation(mockRoutes, city, district)
-    .flatMap((r) => {
-      const count = r.stationCount;
-      return mockStations.slice(0, count).map((s) => s.name);
-    });
-  const uniqueStations = [...new Set(filteredRouteStations)];
-  return heatmap.filter((h) => uniqueStations.includes(h.stationName));
+  const filteredRoutes = filterRoutesByLocation(mockRoutes, city, district);
+  const filteredRouteStationIds = filteredRoutes.flatMap((r) => {
+    const cityStations = getCityStations(r.city);
+    const count = Math.min(r.stationCount, cityStations.length);
+    return cityStations.slice(0, count).map((s) => s.id);
+  });
+  const uniqueStationIds = [...new Set(filteredRouteStationIds)];
+  return heatmap.filter((h) => uniqueStationIds.includes(h.stationId));
 };
 
 export const filterRankingByLocation = (

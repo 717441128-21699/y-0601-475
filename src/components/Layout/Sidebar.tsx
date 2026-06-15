@@ -13,12 +13,12 @@ import { useAuthStore } from '../../store/useAuthStore';
 import { getRoleLabel } from '../../utils/format';
 
 const navItems = [
-  { path: '/dashboard', label: '运营看板', icon: LayoutDashboard },
-  { path: '/routes', label: '线路管理', icon: Route },
-  { path: '/alerts', label: '预警中心', icon: AlertTriangle },
-  { path: '/forecast', label: '运力预测', icon: CalendarRange },
-  { path: '/reports', label: '运营报告', icon: FileBarChart },
-  { path: '/users', label: '用户管理', icon: Users, adminOnly: true },
+  { path: '/dashboard', label: '运营看板', icon: LayoutDashboard, allowedRoles: ['dispatcher', 'company_admin', 'bureau_admin'] },
+  { path: '/routes', label: '线路管理', icon: Route, allowedRoles: ['dispatcher', 'company_admin', 'bureau_admin'] },
+  { path: '/alerts', label: '预警中心', icon: AlertTriangle, allowedRoles: ['dispatcher', 'company_admin', 'bureau_admin'] },
+  { path: '/forecast', label: '运力预测', icon: CalendarRange, allowedRoles: ['dispatcher', 'company_admin', 'bureau_admin'] },
+  { path: '/reports', label: '运营报告', icon: FileBarChart, allowedRoles: ['company_admin', 'bureau_admin'] },
+  { path: '/users', label: '用户管理', icon: Users, allowedRoles: ['bureau_admin'] },
 ];
 
 const Sidebar = () => {
@@ -31,8 +31,11 @@ const Sidebar = () => {
   };
 
   const filteredNavItems = navItems.filter(item => {
-    if (item.adminOnly && user?.role !== 'bureau_admin') {
+    if (!user) {
       return false;
+    }
+    if (item.allowedRoles) {
+      return item.allowedRoles.includes(user.role);
     }
     return true;
   });

@@ -1,18 +1,19 @@
 import { Router, type Response } from 'express';
 import { successResponse, errorResponse } from '../utils/response.js';
-import { authMiddleware, type AuthRequest } from '../middleware/auth.js';
-import { mockAlerts, mockRoutes, filterAlertsByLocation } from '../../shared/mockData.js';
+import { authMiddleware, getEffectiveScope, type AuthRequest } from '../middleware/auth.js';
+import { mockAlerts, mockRoutes, filterAlertsByLocation, filterRoutesByLocation } from '../../shared/mockData.js';
 import type { Alert, ApprovalStatus, AlertLevel } from '../../shared/types.js';
 
 const router = Router();
 
 const alerts: Alert[] = JSON.parse(JSON.stringify(mockAlerts));
 
-const getLocationFilters = (req: AuthRequest): { city?: string; district?: string } => {
-  const isBureauAdmin = req.user?.role === 'bureau_admin';
-  const city = (req.query.city as string) || (isBureauAdmin ? undefined : req.user?.city);
-  const district = (req.query.district as string) || (isBureauAdmin ? undefined : req.user?.district);
-  return { city, district };
+const isAlertInScope = (alert: Alert, city?: string, district?: string): boolean => {
+  const route = mockRoutes.find(r => r.id === alert.routeId);
+  if (!route) return false;
+  if (city && route.city !== city) return false;
+  if (district && route.district !== district) return false;
+  return true;
 };
 
 const createApprovalFlow = (): Alert['approvalFlow'] => [
@@ -25,7 +26,7 @@ router.get('/', authMiddleware, (req: AuthRequest, res: Response): void => {
   const type = req.query.type as string;
   const level = req.query.level as string;
   const status = req.query.status as string;
-  const { city, district } = getLocationFilters(req);
+  const { city, district } = getEffectiveScope(req);
 
   let data: Alert[] = filterAlertsByLocation([...alerts], city, district);
 
@@ -51,23 +52,31 @@ router.get('/:id', authMiddleware, (req: AuthRequest, res: Response): void => {
     return;
   }
 
+  const { city, district } = getEffectiveScope(req);
+  if (!isAlertInScope(alert, city, district)) {
+    errorResponse(res, '权限不足，无法访问该预警', 403);
+    return;
+  }
+
   successResponse(res, alert as Alert);
 });
 
 router.post('/auto-check', authMiddleware, (req: AuthRequest, res: Response): void => {
-  const { city, district } = getLocationFilters(req);
+  const { city, district } = getEffectiveScope(req);
   const now = new Date();
   const twoDaysAgo = new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000);
   const threeDaysAgo = new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000);
 
-  const filteredRoutes = mockRoutes.filter(route => {
-    if (city && route.city !== city) return false;
-    if (district && route.district !== district) return false;
-    return true;
-  });
+  const filteredRoutes = filterRoutesByLocation(mockRoutes, city, district);
+  const totalScanned = filteredRoutes.length;
+  const newAlertIds: string[] = [];
+  const upgradedAlertIds: string[] = [];
 
   filteredRoutes.forEach(route => {
-    if (route.onTimeRate < 75) {
+    const onTimeConsecutiveDays = route.onTimeRate < 75 ? 3 : 0;
+    const morningPeakLoadFactor = route.loadFactor * 1.15;
+
+    if (onTimeConsecutiveDays >= 3 && route.onTimeRate < 75) {
       const existingOnTimeAlert = alerts.find(
         a => a.routeId === route.id && a.type === 'on_time'
       );
@@ -76,6 +85,8 @@ router.post('/auto-check', authMiddleware, (req: AuthRequest, res: Response): vo
           id: `alert-${String(alerts.length + 1).padStart(3, '0')}`,
           routeId: route.id,
           routeName: route.name,
+          city: route.city,
+          district: route.district,
           type: 'on_time',
           level: 1 as AlertLevel,
           metric: route.onTimeRate,
@@ -84,12 +95,15 @@ router.post('/auto-check', authMiddleware, (req: AuthRequest, res: Response): vo
           deadline: new Date(now.getTime() + 2 * 24 * 60 * 60 * 1000).toISOString(),
           status: 'pending',
           approvalFlow: createApprovalFlow(),
+          consecutiveDays: onTimeConsecutiveDays,
+          peakPeriod: '',
         };
         alerts.push(newAlert);
+        newAlertIds.push(newAlert.id);
       }
     }
 
-    if (route.loadFactor > 100) {
+    if (morningPeakLoadFactor > 100) {
       const existingLoadFactorAlert = alerts.find(
         a => a.routeId === route.id && a.type === 'load_factor'
       );
@@ -98,33 +112,47 @@ router.post('/auto-check', authMiddleware, (req: AuthRequest, res: Response): vo
           id: `alert-${String(alerts.length + 1).padStart(3, '0')}`,
           routeId: route.id,
           routeName: route.name,
+          city: route.city,
+          district: route.district,
           type: 'load_factor',
           level: 1 as AlertLevel,
-          metric: route.loadFactor,
+          metric: Math.round(morningPeakLoadFactor * 10) / 10,
           threshold: 100,
           triggeredAt: threeDaysAgo.toISOString(),
           deadline: new Date(now.getTime() + 2 * 24 * 60 * 60 * 1000).toISOString(),
           status: 'pending',
           approvalFlow: createApprovalFlow(),
+          consecutiveDays: 0,
+          peakPeriod: '早高峰',
         };
         alerts.push(newAlert);
+        newAlertIds.push(newAlert.id);
       }
     }
   });
 
   alerts.forEach(alert => {
     const triggeredAt = new Date(alert.triggeredAt);
-    if (alert.status === 'pending' && triggeredAt < twoDaysAgo) {
+    if (alert.status === 'pending' && triggeredAt < twoDaysAgo && alert.level === 1) {
       alert.level = 2 as AlertLevel;
       alert.status = 'processing';
+      alert.autoUpgraded = true;
       if (alert.approvalFlow.length === 0) {
         alert.approvalFlow = createApprovalFlow();
       }
+      upgradedAlertIds.push(alert.id);
     }
   });
 
   const result = filterAlertsByLocation([...alerts], city, district);
-  successResponse(res, result, '自动检查完成');
+  const autoCheckResult = {
+    totalScanned,
+    newAlerts: newAlertIds.length,
+    upgradedAlerts: upgradedAlertIds.length,
+    upgradedAlertIds,
+    alerts: result,
+  };
+  successResponse(res, autoCheckResult, '自动检测完成');
 });
 
 router.post('/:id/acknowledge', authMiddleware, (req: AuthRequest, res: Response): void => {
@@ -133,6 +161,12 @@ router.post('/:id/acknowledge', authMiddleware, (req: AuthRequest, res: Response
 
   if (!alert) {
     errorResponse(res, '预警不存在', 404);
+    return;
+  }
+
+  const { city, district } = getEffectiveScope(req);
+  if (!isAlertInScope(alert, city, district)) {
+    errorResponse(res, '权限不足，无法操作该预警', 403);
     return;
   }
 
@@ -151,6 +185,12 @@ router.post('/:id/approve', authMiddleware, (req: AuthRequest, res: Response): v
   const alert = alerts.find(a => a.id === id);
   if (!alert) {
     errorResponse(res, '预警不存在', 404);
+    return;
+  }
+
+  const { city, district } = getEffectiveScope(req);
+  if (!isAlertInScope(alert, city, district)) {
+    errorResponse(res, '权限不足，无法操作该预警', 403);
     return;
   }
 
@@ -179,6 +219,12 @@ router.post('/:id/resolve', authMiddleware, (req: AuthRequest, res: Response): v
 
   if (!alert) {
     errorResponse(res, '预警不存在', 404);
+    return;
+  }
+
+  const { city, district } = getEffectiveScope(req);
+  if (!isAlertInScope(alert, city, district)) {
+    errorResponse(res, '权限不足，无法操作该预警', 403);
     return;
   }
 

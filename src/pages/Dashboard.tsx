@@ -302,7 +302,12 @@ const Dashboard = () => {
             </div>
           </div>
           <div className="h-96 bg-neutral-50 rounded-lg">
-            <ReactECharts option={heatmapOption} style={{ height: '100%' }} />
+            <ReactECharts
+              key={`heatmap-${selectedCity}`}
+              option={heatmapOption}
+              style={{ height: '100%' }}
+              notMerge={true}
+            />
           </div>
         </div>
 
