@@ -86,20 +86,20 @@ export const getEffectiveScope = (req: AuthRequest): Scope => {
 
     case 'company_admin':
       return {
-        city: user.city,
+        city: user.city || undefined,
         district: queryDistrict || undefined,
       };
 
     case 'dispatcher':
       return {
-        city: user.city,
-        district: user.district,
+        city: user.city || undefined,
+        district: user.district || undefined,
       };
 
     default:
       return {
-        city: user.city,
-        district: user.district,
+        city: user.city || undefined,
+        district: user.district || undefined,
       };
   }
 };

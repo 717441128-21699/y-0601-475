@@ -95,28 +95,28 @@ export const mockRoutes: Route[] = [
   ...shenzhenRoutes,
 ];
 
-const beijingStationNames = [
+export const beijingStationNames = [
   '北京站', '崇文门', '前门', '和平门', '宣武门', '长椿街',
   '复兴门', '阜成门', '车公庄', '西直门', '新街口', '平安里',
   '北海北门', '地安门', '南锣鼓巷', '东四', '灯市口', '东单',
   '建国门', '永安里', '国贸', '大望路', '四惠', '四惠东'
 ];
 
-const shanghaiStationNames = [
+export const shanghaiStationNames = [
   '人民广场', '南京东路', '外滩', '豫园', '陆家嘴', '世纪大道',
   '静安寺', '中山公园', '徐家汇', '漕河泾', '莘庄', '虹桥',
   '五角场', '四川北路', '提篮桥', '浦东新区', '张江高科', '龙阳路',
   '上海火车站', '上海南站', '虹桥火车站', '浦东机场', '虹桥机场', '静安体育中心'
 ];
 
-const guangzhouStationNames = [
+export const guangzhouStationNames = [
   '广州火车站', '越秀公园', '纪念堂', '公园前', '海珠广场', '北京路',
   '天河城', '体育西路', '珠江新城', '广州塔', '客村', '中大',
   '烈士陵园', '东山口', '杨箕', '五羊邨', '珠江新城', '猎德',
   '广州南站', '广州东站', '白云机场', '番禺广场', '天河客运站', '西塱'
 ];
 
-const shenzhenStationNames = [
+export const shenzhenStationNames = [
   '福田站', '市民中心', '会展中心', '购物公园', '华强路', '科学馆',
   '大剧院', '老街', '国贸', '罗湖站', '黄贝岭', '翠竹',
   '世界之窗', '华侨城', '深大', '高新园', '科技园', '后海',
@@ -710,6 +710,12 @@ const getCityStations = (cityName: string): Station[] => {
     default:
       return beijingStations;
   }
+};
+
+export const getStationsForRoute = (route: Route): Station[] => {
+  const cityStations = getCityStations(route.city);
+  const count = Math.min(route.stationCount, cityStations.length);
+  return cityStations.slice(0, count);
 };
 
 export const filterHeatmapByLocation = (

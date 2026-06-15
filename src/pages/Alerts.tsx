@@ -98,38 +98,59 @@ const Alerts = () => {
     fetchData();
   }, [filters, effectiveCity, effectiveDistrict, user]);
 
+  const getUserApprovalRole = (userRole?: string): string | null => {
+    switch (userRole) {
+      case 'dispatcher':
+        return 'dispatcher';
+      case 'company_admin':
+        return 'company';
+      case 'bureau_admin':
+        return 'bureau';
+      default:
+        return null;
+    }
+  };
+
   const handleAcknowledge = async (alertId: string) => {
     try {
       await api.post(`/alerts/${alertId}/acknowledge`);
-      setAlerts((prev) =>
-        prev.map((a) => (a.id === alertId ? { ...a, status: 'processing' } : a))
-      );
+      const updater = (a: Alert) => (a.id === alertId ? { ...a, status: 'processing' as const } : a);
+      setAlerts((prev) => prev.map(updater));
+      setSelectedAlert((prev) => (prev && prev.id === alertId ? updater(prev) : prev));
     } catch (error) {
       console.error('Failed to acknowledge alert:', error);
     }
   };
 
-  const handleApprove = async (alertId: string, role: string, status: ApprovalStatus) => {
+  const handleApprove = async (alertId: string, status: ApprovalStatus) => {
     if (!approvalComment.trim()) {
       alert('请填写审批意见');
       return;
     }
 
+    const userRole = getUserApprovalRole(user?.role);
+    if (!userRole) {
+      alert('当前用户无审批权限');
+      return;
+    }
+
     setSubmitting(true);
     try {
-      await api.post(`/alerts/${alertId}/approve`, {
-        role,
+      const res = await api.post(`/alerts/${alertId}/approve`, {
+        role: userRole,
         status,
         comment: approvalComment,
       });
 
-      await fetchData();
-
-      const updated = alerts.find((a: Alert) => a.id === alertId);
-      setSelectedAlert(updated || null);
+      const updatedAlert = res.data.data as Alert;
+      setAlerts((prev) => prev.map((a) => (a.id === alertId ? updatedAlert : a)));
+      setSelectedAlert((prev) => (prev && prev.id === alertId ? updatedAlert : prev));
       setApprovalComment('');
-    } catch (error) {
+    } catch (error: any) {
       console.error('Failed to approve alert:', error);
+      if (error?.response?.data?.message) {
+        alert(error.response.data.message);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -138,10 +159,9 @@ const Alerts = () => {
   const handleResolve = async (alertId: string) => {
     try {
       await api.post(`/alerts/${alertId}/resolve`);
-      setAlerts((prev) =>
-        prev.map((a) => (a.id === alertId ? { ...a, status: 'resolved' } : a))
-      );
-      setSelectedAlert(null);
+      const updater = (a: Alert) => (a.id === alertId ? { ...a, status: 'resolved' as const } : a);
+      setAlerts((prev) => prev.map(updater));
+      setSelectedAlert((prev) => (prev && prev.id === alertId ? updater(prev) : prev));
     } catch (error) {
       console.error('Failed to resolve alert:', error);
     }
@@ -620,35 +640,44 @@ const Alerts = () => {
 
                         {step.status === 'pending' && selectedAlert.status !== 'resolved' && (
                           <div className="mt-3 space-y-2">
-                            <textarea
-                              value={approvalComment}
-                              onChange={(e) => setApprovalComment(e.target.value)}
-                              placeholder="请输入审批意见..."
-                              className="input-field text-sm"
-                              rows={2}
-                            />
-                            <div className="flex gap-2">
-                              <button
-                                onClick={() =>
-                                  handleApprove(selectedAlert.id, step.role, 'approved')
-                                }
-                                disabled={submitting}
-                                className="btn-primary text-sm flex items-center gap-1"
-                              >
-                                <Check className="w-4 h-4" />
-                                通过
-                              </button>
-                              <button
-                                onClick={() =>
-                                  handleApprove(selectedAlert.id, step.role, 'rejected')
-                                }
-                                disabled={submitting}
-                                className="btn-danger text-sm flex items-center gap-1"
-                              >
-                                <XCircle className="w-4 h-4" />
-                                驳回
-                              </button>
-                            </div>
+                            {getUserApprovalRole(user?.role) === step.role ? (
+                              <>
+                                <textarea
+                                  value={approvalComment}
+                                  onChange={(e) => setApprovalComment(e.target.value)}
+                                  placeholder="请输入审批意见..."
+                                  className="input-field text-sm"
+                                  rows={2}
+                                />
+                                <div className="flex gap-2">
+                                  <button
+                                    onClick={() =>
+                                      handleApprove(selectedAlert.id, 'approved')
+                                    }
+                                    disabled={submitting}
+                                    className="btn-primary text-sm flex items-center gap-1"
+                                  >
+                                    <Check className="w-4 h-4" />
+                                    通过
+                                  </button>
+                                  <button
+                                    onClick={() =>
+                                      handleApprove(selectedAlert.id, 'rejected')
+                                    }
+                                    disabled={submitting}
+                                    className="btn-danger text-sm flex items-center gap-1"
+                                  >
+                                    <XCircle className="w-4 h-4" />
+                                    驳回
+                                  </button>
+                                </div>
+                              </>
+                            ) : (
+                              <p className="text-sm text-neutral-400 flex items-center gap-1">
+                                <Info className="w-4 h-4" />
+                                当前账号无权处理此步骤
+                              </p>
+                            )}
                           </div>
                         )}
                       </div>

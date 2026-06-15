@@ -26,34 +26,64 @@ const RouteDetail = () => {
   const [activeTab, setActiveTab] = useState<'passenger' | 'onTime' | 'od'>('passenger');
   const [selectedStation, setSelectedStation] = useState<string>('');
   const [loading, setLoading] = useState(true);
+  const [forbidden, setForbidden] = useState(false);
+  const [passengerLoading, setPassengerLoading] = useState(false);
 
   useEffect(() => {
-    const fetchData = async () => {
+    const fetchRouteData = async () => {
       if (!id) return;
 
+      setLoading(true);
+      setForbidden(false);
+
       try {
-        const [routeRes, stationsRes, flowRes, odRes] = await Promise.all([
+        const [routeRes, stationsRes, odRes] = await Promise.all([
           api.get(`/routes/${id}`),
           api.get(`/routes/${id}/stations`),
-          api.get(`/routes/${id}/passenger-flow`),
           api.get(`/routes/${id}/od-matrix`),
         ]);
 
         setRoute(routeRes.data.data);
         setStations(stationsRes.data.data);
-        setPassengerFlow(flowRes.data.data);
         setOdMatrix(odRes.data.data);
+
         if (stationsRes.data.data.length > 0) {
           setSelectedStation(stationsRes.data.data[0].id);
         }
-      } catch (error) {
+      } catch (error: any) {
         console.error('Failed to fetch route detail:', error);
+        if (error.response?.status === 403) {
+          setForbidden(true);
+        }
       } finally {
         setLoading(false);
       }
     };
 
-    fetchData();
+    fetchRouteData();
+  }, [id]);
+
+  useEffect(() => {
+    const fetchPassengerFlow = async () => {
+      if (!id || !selectedStation) return;
+
+      setPassengerLoading(true);
+      try {
+        const flowRes = await api.get(`/routes/${id}/passenger-flow`, {
+          params: { stationId: selectedStation },
+        });
+        setPassengerFlow(flowRes.data.data);
+      } catch (error: any) {
+        console.error('Failed to fetch passenger flow:', error);
+        if (error.response?.status === 403) {
+          setForbidden(true);
+        }
+      } finally {
+        setPassengerLoading(false);
+      }
+    };
+
+    fetchPassengerFlow();
   }, [id, selectedStation]);
 
   const getStatusConfig = (status: string) => {
@@ -197,7 +227,7 @@ const RouteDetail = () => {
     ],
     xAxis: {
       type: 'category',
-      data: [...new Set(odMatrix.map((od) => od.origin))].slice(0, 8),
+      data: [...new Set(odMatrix.map((od) => od.origin))],
       splitArea: { show: true },
       axisLabel: {
         interval: 0,
@@ -207,7 +237,7 @@ const RouteDetail = () => {
     },
     yAxis: {
       type: 'category',
-      data: [...new Set(odMatrix.map((od) => od.destination))].slice(0, 8),
+      data: [...new Set(odMatrix.map((od) => od.destination))],
       splitArea: { show: true },
       axisLabel: {
         fontSize: 10,
@@ -219,6 +249,22 @@ const RouteDetail = () => {
     return (
       <div className="flex items-center justify-center h-64">
         <div className="animate-spin rounded-full h-12 w-12 border-4 border-primary-500 border-t-transparent"></div>
+      </div>
+    );
+  }
+
+  if (forbidden) {
+    return (
+      <div className="card p-12 text-center">
+        <AlertTriangle className="w-16 h-16 text-danger-500 mx-auto mb-4" />
+        <h3 className="text-xl font-bold text-neutral-800 mb-2">您无权访问该线路数据</h3>
+        <p className="text-neutral-500 mb-6">请联系管理员获取访问权限或返回线路列表</p>
+        <button onClick={() => navigate('/routes')} className="btn-primary">
+          <div className="flex items-center gap-2">
+            <ArrowLeft className="w-4 h-4" />
+            <span>返回线路列表</span>
+          </div>
+        </button>
       </div>
     );
   }
@@ -428,7 +474,13 @@ const RouteDetail = () => {
 
         <div className="h-80">
           {activeTab === 'passenger' && (
-            <ReactECharts option={passengerChartOption} style={{ height: '100%' }} />
+            passengerLoading ? (
+              <div className="flex items-center justify-center h-full">
+                <div className="animate-spin rounded-full h-8 w-8 border-4 border-primary-500 border-t-transparent"></div>
+              </div>
+            ) : (
+              <ReactECharts option={passengerChartOption} style={{ height: '100%' }} />
+            )
           )}
           {activeTab === 'onTime' && (
             <ReactECharts option={onTimeChartOption} style={{ height: '100%' }} />

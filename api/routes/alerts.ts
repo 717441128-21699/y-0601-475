@@ -174,6 +174,32 @@ router.post('/:id/acknowledge', authMiddleware, (req: AuthRequest, res: Response
   successResponse(res, alert as Alert, '预警已确认');
 });
 
+const getUserApprovalRole = (userRole?: string): string | null => {
+  switch (userRole) {
+    case 'dispatcher':
+      return 'dispatcher';
+    case 'company_admin':
+      return 'company';
+    case 'bureau_admin':
+      return 'bureau';
+    default:
+      return null;
+  }
+};
+
+const getApprovalRoleLabel = (role: string): string => {
+  switch (role) {
+    case 'dispatcher':
+      return '调度员';
+    case 'company':
+      return '公司管理员';
+    case 'bureau':
+      return '局级管理员';
+    default:
+      return role;
+  }
+};
+
 router.post('/:id/approve', authMiddleware, (req: AuthRequest, res: Response): void => {
   const { id } = req.params;
   const { role, comment, status } = req.body as {
@@ -194,9 +220,25 @@ router.post('/:id/approve', authMiddleware, (req: AuthRequest, res: Response): v
     return;
   }
 
+  const userAllowedRole = getUserApprovalRole(req.user?.role);
+  if (!userAllowedRole) {
+    errorResponse(res, '当前用户角色无审批权限', 403);
+    return;
+  }
+
+  if (role !== userAllowedRole) {
+    errorResponse(res, `无权限审批该步骤，您只能处理${getApprovalRoleLabel(userAllowedRole)}审批`, 403);
+    return;
+  }
+
   const step = alert.approvalFlow.find(s => s.role === role);
   if (!step) {
     errorResponse(res, '审批步骤不存在', 400);
+    return;
+  }
+
+  if (step.status !== 'pending') {
+    errorResponse(res, '该步骤已处理，无法重复审批', 400);
     return;
   }
 
